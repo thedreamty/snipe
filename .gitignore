@@ -1,0 +1,26 @@
+# Target / build artifacts
+/server/target/
+/server/data/
+/desktop/src-tauri/target/
+/desktop/src-tauri/gen/schemas/
+/web/node_modules/
+/web/dist/
+/web/tsconfig.tsbuildinfo
+
+# Built binaries & releases
+/*.exe
+*.msi
+/release/
+
+# Environment & secrets
+.env
+.env.*
+*.db
+*.db-shm
+*.db-wal
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

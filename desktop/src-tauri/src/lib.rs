@@ -1,0 +1,616 @@
+mod processes;
+mod tray;
+mod updater;
+
+use std::{
+    collections::VecDeque,
+    str::FromStr,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+};
+
+use serde::{Deserialize, Serialize};
+use tauri::{
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WindowEvent,
+};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+
+const OVERLAY_W: i32 = 460;
+const OVERLAY_H: i32 = 380;
+const MARGIN: i32 = 16;
+
+pub(crate) struct DndState(pub AtomicBool);
+struct ClickToCloseState(AtomicBool);
+struct CloseToTrayState(AtomicBool);
+pub(crate) struct LangState(pub Mutex<String>);
+struct ExcludedProcessesState(Mutex<Vec<String>>);
+
+#[derive(Default)]
+struct OverlayQueue {
+    current: Option<(OverlayPayload, String)>,
+    pending: VecDeque<(OverlayPayload, String)>,
+}
+
+struct OverlayQueueState(Mutex<OverlayQueue>);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HotkeyConfig {
+    pub skip: String,
+    pub stop_all: String,
+    pub toggle_dnd: String,
+    pub toggle_window: String,
+}
+
+impl Default for HotkeyConfig {
+    fn default() -> Self {
+        Self {
+            skip: "Ctrl+Alt+X".to_string(),
+            stop_all: "Ctrl+Alt+Backspace".to_string(),
+            toggle_dnd: "Ctrl+Alt+D".to_string(),
+            toggle_window: "Ctrl+Alt+S".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HotkeyStatus {
+    pub skip_ok: bool,
+    pub stop_all_ok: bool,
+    pub toggle_dnd_ok: bool,
+    pub toggle_window_ok: bool,
+    pub errors: Vec<String>,
+}
+
+#[derive(Default)]
+struct ActiveHotkeys {
+    skip: Option<Shortcut>,
+    stop_all: Option<Shortcut>,
+    toggle_dnd: Option<Shortcut>,
+    toggle_window: Option<Shortcut>,
+}
+
+struct HotkeyState(Mutex<ActiveHotkeys>);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayPayload {
+    pub media_url: String,
+    pub media_kind: String,
+    pub sender_name: String,
+    pub title: String,
+    pub caption: String,
+    pub volume: f32,
+    pub image_duration_ms: u64,
+    #[serde(default = "default_one")]
+    pub scale: f32,
+    #[serde(default = "default_one")]
+    pub opacity: f32,
+}
+
+fn default_one() -> f32 {
+    1.0
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayPlayEvent {
+    pub payload: OverlayPayload,
+    pub position: String,
+    pub queue_len: usize,
+    pub click_to_close: bool,
+}
+
+fn position_overlay(window: &tauri::WebviewWindow, position: &str, logical_w: f64, logical_h: f64) {
+    if let Ok(Some(monitor)) = window.primary_monitor() {
+        let scale = monitor.scale_factor();
+        let size = monitor.size();
+        let pos = monitor.position();
+        let w = (logical_w * scale) as i32;
+        let h = (logical_h * scale) as i32;
+        let margin = (MARGIN as f64 * scale) as i32;
+
+        let (x, y) = match position {
+            "top-left" => (pos.x + margin, pos.y + margin),
+            "bottom-left" => (pos.x + margin, pos.y + size.height as i32 - h - margin * 2),
+            "bottom-right" => (
+                pos.x + size.width as i32 - w - margin,
+                pos.y + size.height as i32 - h - margin * 2,
+            ),
+            "center" => (
+                pos.x + (size.width as i32 - w) / 2,
+                pos.y + (size.height as i32 - h) / 2,
+            ),
+            _ => (pos.x + size.width as i32 - w - margin, pos.y + margin),
+        };
+
+        let _ = window.set_position(PhysicalPosition::new(x, y));
+    }
+}
+
+fn toggle_main_window(app: &AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        if main.is_visible().unwrap_or(false) {
+            let _ = main.hide();
+        } else {
+            let _ = main.show();
+            let _ = main.unminimize();
+            let _ = main.set_focus();
+        }
+    }
+}
+
+fn show_and_emit(app: &AppHandle, payload: OverlayPayload, position: String, queue_len: usize) {
+    let click_to_close = app.state::<ClickToCloseState>().0.load(Ordering::Relaxed);
+    let user_scale = payload.scale.clamp(0.5, 1.5) as f64;
+    let logical_w = (OVERLAY_W as f64 * user_scale).round();
+    let logical_h = (OVERLAY_H as f64 * user_scale).round();
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        let _ = overlay.set_size(LogicalSize::new(logical_w, logical_h));
+        position_overlay(&overlay, &position, logical_w, logical_h);
+        let _ = overlay.set_ignore_cursor_events(!click_to_close);
+        let _ = overlay.show();
+        let _ = overlay.emit(
+            "snipe:play",
+            OverlayPlayEvent {
+                payload,
+                position,
+                queue_len,
+                click_to_close,
+            },
+        );
+    }
+}
+
+fn advance_queue(app: &AppHandle) {
+    let next_item = {
+        let queue_state = app.state::<OverlayQueueState>();
+        let Ok(mut q) = queue_state.0.lock() else {
+            return;
+        };
+        if let Some(next) = q.pending.pop_front() {
+            q.current = Some(next.clone());
+            Some((next.0, next.1, q.pending.len()))
+        } else {
+            q.current = None;
+            None
+        }
+    };
+
+    if let Some((payload, position, remaining)) = next_item {
+        show_and_emit(app, payload, position, remaining);
+    } else if let Some(overlay) = app.get_webview_window("overlay") {
+        let _ = overlay.emit("snipe:stop", ());
+        let _ = overlay.hide();
+    }
+}
+
+fn clear_queue_and_hide(app: &AppHandle) {
+    {
+        let queue_state = app.state::<OverlayQueueState>();
+        if let Ok(mut q) = queue_state.0.lock() {
+            q.pending.clear();
+            q.current = None;
+        }
+    }
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        let _ = overlay.emit("snipe:stop", ());
+        let _ = overlay.hide();
+    }
+}
+
+fn apply_shortcuts(app: &AppHandle, config: &HotkeyConfig) -> HotkeyStatus {
+    let _ = app.global_shortcut().unregister_all();
+    let mut errors = Vec::new();
+
+    let register_one = |label: &str, combo: &str, errs: &mut Vec<String>| -> (Option<Shortcut>, bool) {
+        let trimmed = combo.trim();
+        if trimmed.is_empty() {
+            return (None, true);
+        }
+        match Shortcut::from_str(trimmed) {
+            Ok(sc) => match app.global_shortcut().register(sc) {
+                Ok(_) => (Some(sc), true),
+                Err(e) => {
+                    errs.push(format!("{} ({}): {}", label, trimmed, e));
+                    (None, false)
+                }
+            },
+            Err(e) => {
+                errs.push(format!("{} ({}): {}", label, trimmed, e));
+                (None, false)
+            }
+        }
+    };
+
+    let (skip, skip_ok) = register_one("Skip", &config.skip, &mut errors);
+    let (stop_all, stop_all_ok) = register_one("Stop all", &config.stop_all, &mut errors);
+    let (toggle_dnd, toggle_dnd_ok) = register_one("Toggle DND", &config.toggle_dnd, &mut errors);
+    let (toggle_window, toggle_window_ok) =
+        register_one("Toggle window", &config.toggle_window, &mut errors);
+
+    if let Ok(mut active) = app.state::<HotkeyState>().0.lock() {
+        *active = ActiveHotkeys {
+            skip,
+            stop_all,
+            toggle_dnd,
+            toggle_window,
+        };
+    }
+
+    HotkeyStatus {
+        skip_ok,
+        stop_all_ok,
+        toggle_dnd_ok,
+        toggle_window_ok,
+        errors,
+    }
+}
+
+#[tauri::command]
+fn trigger_overlay(
+    app: AppHandle,
+    dnd: State<'_, DndState>,
+    excluded: State<'_, ExcludedProcessesState>,
+    queue_state: State<'_, OverlayQueueState>,
+    mut payload: OverlayPayload,
+    position: String,
+) -> Result<(), String> {
+    let url_ok = payload.media_url.starts_with("https://")
+        || payload.media_url.starts_with("http://127.0.0.1")
+        || payload.media_url.starts_with("http://localhost");
+    if !url_ok {
+        return Err("Invalid media URL scheme".to_string());
+    }
+    payload.volume = payload.volume.clamp(0.0, 1.0);
+    payload.scale = payload.scale.clamp(0.5, 1.5);
+    payload.opacity = payload.opacity.clamp(0.1, 1.0);
+
+    if payload.caption != "Overlay test" {
+        if dnd.0.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        if let Ok(list) = excluded.0.lock() {
+            if processes::is_any_excluded_running(&list) {
+                return Ok(());
+            }
+        }
+    }
+
+    let action = {
+        let mut q = queue_state.0.lock().map_err(|_| "Queue lock failed")?;
+        if q.current.is_none() {
+            q.current = Some((payload.clone(), position.clone()));
+            None
+        } else if q.pending.len() >= 25 {
+            return Ok(());
+        } else {
+            q.pending.push_back((payload.clone(), position.clone()));
+            Some(q.pending.len())
+        }
+    };
+
+    match action {
+        None => show_and_emit(&app, payload, position, 0),
+        Some(len) => {
+            if let Some(overlay) = app.get_webview_window("overlay") {
+                let _ = overlay.emit("snipe:queue-updated", len);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+fn overlay_finished(app: AppHandle) -> Result<(), String> {
+    advance_queue(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn skip_overlay(app: AppHandle) -> Result<(), String> {
+    advance_queue(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn hide_overlay(app: AppHandle) -> Result<(), String> {
+    clear_queue_and_hide(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn reset_overlay_state(app: AppHandle) -> Result<(), String> {
+    clear_queue_and_hide(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_dnd(app: AppHandle, dnd: State<'_, DndState>, enabled: bool) -> Result<(), String> {
+    dnd.0.store(enabled, Ordering::Relaxed);
+    tray::refresh_tray_menu(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_close_to_tray(flag: State<'_, CloseToTrayState>, enabled: bool) -> Result<(), String> {
+    flag.0.store(enabled, Ordering::Relaxed);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_tray_lang(app: AppHandle, lang_state: State<'_, LangState>, lang: String) -> Result<(), String> {
+    let normalized = if lang.trim().to_lowercase().starts_with("ru") {
+        "ru"
+    } else {
+        "en"
+    };
+    if let Ok(mut g) = lang_state.0.lock() {
+        *g = normalized.to_string();
+    }
+    tray::refresh_tray_menu(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_click_to_close(
+    app: AppHandle,
+    flag: State<'_, ClickToCloseState>,
+    enabled: bool,
+) -> Result<(), String> {
+    flag.0.store(enabled, Ordering::Relaxed);
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        let _ = overlay.set_ignore_cursor_events(!enabled);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn update_shortcuts(app: AppHandle, config: HotkeyConfig) -> Result<HotkeyStatus, String> {
+    Ok(apply_shortcuts(&app, &config))
+}
+
+#[tauri::command]
+fn list_active_processes() -> Vec<processes::ActiveProcessInfo> {
+    processes::list_visible_processes()
+}
+
+#[tauri::command]
+fn set_excluded_processes(
+    excluded: State<'_, ExcludedProcessesState>,
+    processes_list: Vec<String>,
+) -> Result<(), String> {
+    let mut guard = excluded.0.lock().map_err(|_| "Lock failed")?;
+    *guard = processes_list
+        .into_iter()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    Ok(())
+}
+
+#[tauri::command]
+fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if trimmed != "https://github.com/thedreamty/snipe"
+        && !trimmed.starts_with("https://github.com/thedreamty/snipe/")
+    {
+        return Err("URL not allowed".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("cmd.exe")
+            .args(["/C", "start", "", trimmed])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+const RUN_KEY_PATH: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+#[tauri::command]
+fn get_autostart() -> Result<bool, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(key) = hkcu.open_subkey(RUN_KEY_PATH) {
+            let val: Result<String, _> = key.get_value("SNIPE");
+            return Ok(val.is_ok());
+        }
+        Ok(false)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+fn set_autostart(enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let (key, _) = hkcu
+            .create_subkey(RUN_KEY_PATH)
+            .map_err(|e| e.to_string())?;
+        if enabled {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let quoted = format!("\"{}\"", exe.to_string_lossy());
+            key.set_value("SNIPE", &quoted).map_err(|e| e.to_string())?;
+        } else {
+            let _ = key.delete_value("SNIPE");
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = enabled;
+        Ok(())
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .manage(DndState(AtomicBool::new(false)))
+        .manage(ClickToCloseState(AtomicBool::new(false)))
+        .manage(CloseToTrayState(AtomicBool::new(true)))
+        .manage(LangState(Mutex::new("ru".to_string())))
+        .manage(ExcludedProcessesState(Mutex::new(Vec::new())))
+        .manage(OverlayQueueState(Mutex::new(OverlayQueue::default())))
+        .manage(HotkeyState(Mutex::new(ActiveHotkeys::default())))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(move |app, shortcut, event| {
+                    if event.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    let (is_skip, is_stop, is_dnd, is_toggle) = {
+                        let hs = app.state::<HotkeyState>();
+                        let Ok(active) = hs.0.lock() else {
+                            return;
+                        };
+                        (
+                            active.skip.as_ref() == Some(shortcut),
+                            active.stop_all.as_ref() == Some(shortcut),
+                            active.toggle_dnd.as_ref() == Some(shortcut),
+                            active.toggle_window.as_ref() == Some(shortcut),
+                        )
+                    };
+
+                    if is_skip {
+                        advance_queue(app);
+                    } else if is_stop {
+                        clear_queue_and_hide(app);
+                    } else if is_dnd {
+                        let dnd = app.state::<DndState>();
+                        let next = !dnd.0.load(Ordering::Relaxed);
+                        dnd.0.store(next, Ordering::Relaxed);
+                        tray::refresh_tray_menu(app);
+                        let _ = app.emit("snipe:dnd-changed", next);
+                    } else if is_toggle {
+                        toggle_main_window(app);
+                    }
+                })
+                .build(),
+        )
+        .setup(move |app| {
+            if let Some(overlay) = app.get_webview_window("overlay") {
+                let _ = overlay.set_ignore_cursor_events(true);
+                let _ = overlay.hide();
+            }
+
+            if let Some(main) = app.get_webview_window("main") {
+                let main_handle = main.clone();
+                let app_handle = app.handle().clone();
+                main.on_window_event(move |event| {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        let stay = app_handle
+                            .state::<CloseToTrayState>()
+                            .0
+                            .load(Ordering::Relaxed);
+                        if stay {
+                            api.prevent_close();
+                            let _ = main_handle.hide();
+                        } else {
+                            app_handle.exit(0);
+                        }
+                    }
+                });
+            }
+
+            let _ = apply_shortcuts(app.handle(), &HotkeyConfig::default());
+
+            let menu = tray::build_tray_menu(app.handle(), "ru", false)?;
+
+            let mut tray_builder = TrayIconBuilder::with_id("main-tray")
+                .menu(&menu)
+                .tooltip("SNIPE")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(main) = app.get_webview_window("main") {
+                            let _ = main.show();
+                            let _ = main.unminimize();
+                            let _ = main.set_focus();
+                        }
+                    }
+                    "dnd" => {
+                        let dnd = app.state::<DndState>();
+                        let next = !dnd.0.load(Ordering::Relaxed);
+                        dnd.0.store(next, Ordering::Relaxed);
+                        tray::refresh_tray_menu(app);
+                        let _ = app.emit("snipe:dnd-changed", next);
+                    }
+                    "skip" => {
+                        advance_queue(app);
+                    }
+                    "stop" => {
+                        clear_queue_and_hide(app);
+                    }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        toggle_main_window(tray.app_handle());
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+
+            let _ = tray_builder.build(app)?;
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            trigger_overlay,
+            overlay_finished,
+            skip_overlay,
+            hide_overlay,
+            reset_overlay_state,
+            set_dnd,
+            set_close_to_tray,
+            set_tray_lang,
+            set_click_to_close,
+            update_shortcuts,
+            get_autostart,
+            set_autostart,
+            get_app_version,
+            open_external_url,
+            list_active_processes,
+            set_excluded_processes,
+            updater::check_update,
+            updater::install_update
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running SNIPE desktop");
+}

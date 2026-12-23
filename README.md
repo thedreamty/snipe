@@ -1,0 +1,226 @@
+<div align="center">
+  <img src="web/public/icon.svg" alt="SNIPE logo" width="84" height="84" />
+  <h1>SNIPE</h1>
+  <p><strong>Send memes, clips, and sounds straight onto your friends' screens — right over games and apps.</strong></p>
+  <p>Minimalist. Self-hosted. Invite-only. Built with Rust, Tauri v2, and React.</p>
+
+  <p>
+    <a href="https://github.com/thedreamty/snipe/releases/latest">
+      <img src="https://img.shields.io/github/v/release/thedreamty/snipe?style=flat-square&color=111111&label=release" alt="Latest Release" />
+    </a>
+    <a href="LICENSE">
+      <img src="https://img.shields.io/badge/license-MIT-111111?style=flat-square" alt="License: MIT" />
+    </a>
+    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Web%20PWA-111111?style=flat-square" alt="Platform: Windows | Web PWA" />
+    <img src="https://img.shields.io/badge/backend-Rust%20%2B%20Axum-111111?style=flat-square&logo=rust&logoColor=white" alt="Rust + Axum" />
+    <img src="https://img.shields.io/badge/desktop-Tauri%20v2-111111?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2" />
+    <img src="https://img.shields.io/badge/frontend-React%2019-111111?style=flat-square&logo=react&logoColor=white" alt="React 19" />
+    <img src="https://img.shields.io/badge/self--hosted-yes-111111?style=flat-square" alt="Self-hosted" />
+  </p>
+
+  <p>
+    <a href="#installation">Download</a> ·
+    <a href="#screenshots">Screenshots</a> ·
+    <a href="docs/SERVER_SETUP.md">Server Setup Guide</a> ·
+    <a href="#hotkeys">Hotkeys</a> ·
+    <a href="#building-from-source">Build from Source</a>
+  </p>
+</div>
+
+<br />
+
+<p align="center">
+  <img src="docs/screenshots/vault.png" alt="SNIPE Vault Screenshot" width="100%" />
+</p>
+
+---
+
+## What is SNIPE?
+
+**SNIPE** is a lightweight, private meme-delivery app made for friend groups. Run one small server for your crew, upload images, GIFs, video clips, or sounds to your shared vault, and fire them onto a friend's screen in real time — as a borderless, click-through overlay that floats right on top of fullscreen-borderless games and apps.
+
+No algorithms, no public feeds, no subscriptions. Everything stays on your own server.
+
+---
+
+## Features
+
+| Feature | Description |
+| :--- | :--- |
+| **Transparent Live Overlay** | Images, GIFs, MP4/WebM videos with sound, and MP3/OGG audio play smoothly with a whisper-thin progress line, queue counter (`+N`), and local Cache API playback. |
+| **Visual Overlay Editor** | Pick any screen corner (or center) on a live 16:9 preview, adjust scale (`50–150%`), opacity, max volume, image duration, and cooldown. |
+| **Auto-DND Exclusions** | Automatically silence overlays while chosen games or apps are running (pick directly from currently open windows or add `.exe` names manually). |
+| **Smart Queue & DND** | No more overlapping chaos — incoming memes queue cleanly. Flip **Do Not Disturb** from the app, hotkey, or system tray. |
+| **Video Trimmer & URL Import** | Drag-and-drop or `Ctrl+V` upload with built-in dual-handle video trimming (`ffmpeg`), plus direct link / Shorts / TikTok / Reels import (`yt-dlp`). |
+| **Squads & Collections** | Invite-only squads (`Weekend Squad`) for group targeting, plus public or private meme collections. |
+| **Privacy Controls** | Per-friend receive toggles (enable/disable everyone in one click), invite-only accounts, and one-click "Sign out all devices". |
+| **Stats & Leaderboards** | Track *Top Snipers*, *Most Sniped*, and *Most Fired Memes* across your server. |
+| **Web / Mobile PWA** | Open your server URL in any browser to browse, upload, and snipe on the go — includes Android **Share → SNIPE** support. |
+| **Built-in Updater & i18n** | One-click portable updates directly from GitHub Releases, plus **Auto / English / Russian** UI & tray localization. |
+
+---
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/settings.png" alt="Overlay Position Editor" />
+      <br />
+      <sub><strong>Visual Overlay Editor</strong> — position picker, scale, opacity &amp; volume</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/stats.png" alt="Stats and Leaderboards" />
+      <br />
+      <sub><strong>Stats &amp; Leaderboards</strong> — top snipers, targets &amp; vault usage</sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="docs/screenshots/auth.png" alt="Sign In and Invite Signup" width="75%" />
+      <br />
+      <sub><strong>Clean Sign-In &amp; Invite Signup</strong> — connect to any self-hosted SNIPE server</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Installation
+
+### Windows Desktop Client
+
+Grab the latest build from **[GitHub Releases](https://github.com/thedreamty/snipe/releases/latest)**:
+
+- **Installer (`SNIPE_x.x.x_x64-setup.exe`)** — standard Windows installer with Start Menu shortcut and clean uninstall.
+- **Portable (`snipe.exe`)** — single standalone executable, no installation required. Drop it anywhere and run it. Supports one-click in-app self-updates (`Settings → Updates`).
+
+> **Windows SmartScreen:** Because release builds are unsigned open-source binaries, Windows may show *"Windows protected your PC"* on first launch. Click **More info → Run anyway** (or build from source below).
+
+#### First Launch
+
+1. Open **SNIPE**.
+2. Enter your server URL (e.g. `https://snipe.example.com`) — either your own self-hosted server or one your friend runs.
+3. Switch to **Invite signup**, enter your invite code, pick a username and password (8+ characters), and you're in.
+
+> There is **no default public server** baked into official builds. You control which server you connect to.
+
+---
+
+### Web & Mobile (PWA)
+
+No install needed on phones or non-Windows machines — just open your server URL in Chrome, Edge, Safari, or Firefox:
+
+- **Android (Chrome):** Menu → **Install app** / **Add to Home screen**. Once installed, SNIPE appears in Android's system **Share** sheet (`Share → SNIPE`) to upload memes straight from your gallery.
+- **iOS (Safari):** Share → **Add to Home Screen**.
+
+---
+
+## Hotkeys
+
+All desktop hotkeys are global (work inside games) and fully rebindable in **Settings → Hotkeys**:
+
+| Default Combo | Action |
+| :--- | :--- |
+| `Ctrl + Alt + X` | Skip / close current meme |
+| `Ctrl + Alt + Backspace` | Stop all &amp; clear the queue |
+| `Ctrl + Alt + D` | Toggle Do Not Disturb (DND) |
+| `Ctrl + Alt + S` | Show / hide main window |
+| `Ctrl + V` *(in app)* | Paste image / video / audio from clipboard to upload |
+| `Ctrl + R` / `F5` *(in app)* | Smoothly refresh vault &amp; reconnect WebSocket |
+
+---
+
+## Self-Hosting Your Own Server
+
+Hosting SNIPE for your friends takes about 10 minutes on any small Linux VPS (1 vCPU / 1 GB RAM is plenty):
+
+- Full copy-paste guide (dependencies, hardened `systemd` unit, **Caddy** &amp; **Nginx** configs, `ffmpeg` / `yt-dlp`, backups, updates):
+  **[docs/SERVER_SETUP.md](docs/SERVER_SETUP.md)**
+
+Quick local test:
+
+```bash
+cd server
+cargo run
+```
+
+On first run (with an empty database), the server prints your one-time admin invite code:
+
+```text
+INITIAL ADMIN INVITE CODE: SNIPE-XXXXXX
+```
+
+---
+
+## Architecture
+
+```text
+snipe/
+├── server/              # Rust backend (Axum 0.8 + Tokio + SQLx/SQLite WAL + Argon2 + BLAKE3)
+├── web/                 # Shared React 19 + TypeScript + Vite + Tailwind v4 frontend (PWA + desktop UI)
+├── desktop/src-tauri/   # Tauri v2 Windows client (overlay queue, tray menu, hotkeys, updater, Auto-DND)
+└── docs/
+    ├── SERVER_SETUP.md  # Complete self-hosting guide
+    └── screenshots/     # Clean demo screenshots
+```
+
+---
+
+## Building from Source
+
+### Prerequisites
+
+- [Rust](https://rustup.rs/) (stable)
+- [Node.js](https://nodejs.org/) 20+ &amp; [pnpm](https://pnpm.io/)
+- Windows WebView2 runtime (preinstalled on Windows 10/11) for building the desktop client
+
+### 1. Build Web Frontend
+
+```bash
+cd web
+pnpm install
+pnpm build
+```
+
+*(Optional: set `VITE_DEFAULT_SERVER_URL=https://snipe.example.com` before `pnpm build` if you want a custom private build pre-filled with your server URL.)*
+
+### 2. Build Server
+
+```bash
+cd server
+cargo build --release
+```
+
+Binary output: `server/target/release/snipe-server` (or `.exe` on Windows).
+
+### 3. Build Windows Portable `snipe.exe`
+
+```bash
+cd desktop/src-tauri
+cargo build --release --features tauri/custom-protocol
+```
+
+Binary output: `desktop/src-tauri/target/release/snipe.exe`.
+
+---
+
+## Security
+
+SNIPE is designed to stay safe even on an exposed VPS:
+
+- **Passwords:** Argon2id hashing with per-user salts and dummy verification on unknown usernames to prevent timing enumeration.
+- **Sessions:** Cryptographically random 256-bit tokens stored **hashed (`blake3`)** in SQLite with a 30-day expiration and one-click *Log out all devices*.
+- **Media Validation:** Magic-byte sniffing (`infer`) on every upload/import, BLAKE3 deduplication, storage quotas, and `X-Content-Type-Options: nosniff`.
+- **SSRF Protection:** URL imports block private/loopback/link-local/CGNAT/IPv6-ULA ranges, validate every redirect hop manually, pin resolved IPs against DNS rebinding, stream-limit response sizes, and run `yt-dlp` with `--no-exec --proto https,http` and hard timeouts.
+- **Access Control:** Squad membership checks on delivery, owner/admin checks on edits &amp; deletes, invite-only signup, and invite-only squads.
+- **Headers &amp; Limits:** Strict `Content-Security-Policy` (server &amp; Tauri), `HSTS`, per-IP global rate limiting, per-username login brute-force protection, WebSocket frame limit (`16 KB`), and max 6 concurrent WS connections per user.
+- **Safe Self-Updater:** Host allowlist, redirect validation, streaming size cap, PE `MZ` check, and environment-variable-passed PowerShell replacement (no shell string interpolation).
+
+Found a security issue? Please open a [GitHub Security Advisory](https://github.com/thedreamty/snipe/security/advisories/new) instead of a public issue.
+
+---
+
+## License
+
+MIT — see [LICENSE](LICENSE).
