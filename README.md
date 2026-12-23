@@ -6,16 +6,16 @@
 
   <p>
     <a href="https://github.com/thedreamty/snipe/releases/latest">
-      <img src="https://img.shields.io/github/v/release/thedreamty/snipe?style=flat-square&color=111111&label=release" alt="Latest Release" />
+      <img src="https://img.shields.io/github/v/release/thedreamty/snipe?style=for-the-badge&color=6366F1&labelColor=0F172A&logo=github&logoColor=white&label=release" alt="Latest Release" />
     </a>
     <a href="LICENSE">
-      <img src="https://img.shields.io/badge/license-MIT-111111?style=flat-square" alt="License: MIT" />
+      <img src="https://img.shields.io/badge/license-MIT-22C55E?style=for-the-badge&labelColor=0F172A&logo=opensourceinitiative&logoColor=white" alt="License: MIT" />
     </a>
-    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Web%20PWA-111111?style=flat-square" alt="Platform: Windows | Web PWA" />
-    <img src="https://img.shields.io/badge/backend-Rust%20%2B%20Axum-111111?style=flat-square&logo=rust&logoColor=white" alt="Rust + Axum" />
-    <img src="https://img.shields.io/badge/desktop-Tauri%20v2-111111?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2" />
-    <img src="https://img.shields.io/badge/frontend-React%2019-111111?style=flat-square&logo=react&logoColor=white" alt="React 19" />
-    <img src="https://img.shields.io/badge/self--hosted-yes-111111?style=flat-square" alt="Self-hosted" />
+    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20PWA-0078D6?style=for-the-badge&labelColor=0F172A&logo=windows11&logoColor=white" alt="Platform: Windows | PWA" />
+    <img src="https://img.shields.io/badge/backend-Rust%20%2B%20Axum-EA580C?style=for-the-badge&labelColor=0F172A&logo=rust&logoColor=white" alt="Rust + Axum" />
+    <img src="https://img.shields.io/badge/desktop-Tauri%20v2-06B6D4?style=for-the-badge&labelColor=0F172A&logo=tauri&logoColor=white" alt="Tauri v2" />
+    <img src="https://img.shields.io/badge/frontend-React%2019-0EA5E9?style=for-the-badge&labelColor=0F172A&logo=react&logoColor=white" alt="React 19" />
+    <img src="https://img.shields.io/badge/self--hosted-yes-A855F7?style=for-the-badge&labelColor=0F172A&logo=serverfault&logoColor=white" alt="Self-hosted" />
   </p>
 
   <p>
@@ -32,6 +32,59 @@
 <p align="center">
   <img src="docs/screenshots/vault.png" alt="SNIPE Vault Screenshot" width="100%" />
 </p>
+
+<details>
+<summary><strong>Читать описание на русском (RU)</strong></summary>
+
+<br />
+
+**SNIPE** — лёгкое минималистичное приложение для компании друзей. Поднимаете один свой сервер, загружаете в общую базу картинки, GIF, видео со звуком или аудио — и в реальном времени отправляете их прямо на экран друга поверх игр и любых программ.
+
+Никаких алгоритмов, подписок и чужих серверов — всё хранится только у вас.
+
+### Основные возможности
+
+- **Прозрачный живой оверлей** — фото, GIF, MP4/WebM с звуком и MP3/OGG с тонкой полоской прогресса, очередью (`+N`) и локальным кешированием.
+- **Визуальный редактор оверлея** — выбор угла или центра на макете 16:9, масштаб (`50–150%`), прозрачность, максимальная громкость, длительность фото и кулдаун.
+- **Авто-DND (исключения процессов)** — оверлей автоматически молчит, пока запущены выбранные игры или программы (можно выбрать из открытых окон или вписать `.exe` вручную).
+- **Умная очередь и «Не беспокоить»** — мемы не накладываются друг на друга; DND включается в интерфейсе, по горячей клавише или из трея.
+- **Обрезка видео и импорт по ссылке** — drag-and-drop и вставка из буфера (`Ctrl+V`), встроенный триммер (`ffmpeg`), а также импорт по прямой ссылке или из Shorts/TikTok/Reels (`yt-dlp`).
+- **Сквады и коллекции** — приглашения в сквады для отправки группе друзей, публичные и приватные подборки мемов.
+- **Контроль приватности** — регистрация строго по инвайтам, переключатели приёма мемов от каждого друга и выход со всех устройств одной кнопкой.
+- **Статистика** — *Top Snipers*, *Most Sniped* и самые популярные мемы сервера.
+- **Веб и Android PWA** — открывается в любом браузере; на Android поддерживается системное **Поделиться → SNIPE**.
+- **Автообновление и языки** — обновление portable-версии с GitHub в один клик, автоопределение / русский / английский интерфейс и меню трея.
+
+### Установка (Windows)
+
+Скачайте актуальный релиз на странице **[GitHub Releases](https://github.com/thedreamty/snipe/releases/latest)**:
+
+- **Установщик (`SNIPE_x.x.x_x64-setup.exe`)** — обычная установка с ярлыком в меню «Пуск» и чистым удалением.
+- **Portable (`snipe.exe`)** — один автономный файл без установки. Поддерживает автообновление прямо из **Настройки → Обновления**.
+
+При первом запуске введите адрес вашего сервера (или сервера друга), перейдите на **По инвайту**, укажите инвайт-код, логин и пароль (от 8 символов). В официальных сборках **нет зашитого публичного сервера**.
+
+### Веб-версия и телефон (PWA)
+
+Откройте адрес вашего сервера в браузере и нажмите **Установить приложение / На главный экран** — на Android появится быстрая отправка файлов через **Поделиться → SNIPE**.
+
+### Горячие клавиши (по умолчанию)
+
+Все бинды глобальные (работают в играх) и переназначаются в **Настройки → Бинды**:
+
+- `Ctrl + Alt + X` — пропустить / закрыть текущий мем
+- `Ctrl + Alt + Backspace` — остановить всё и очистить очередь
+- `Ctrl + Alt + D` — включить / выключить «Не беспокоить»
+- `Ctrl + Alt + S` — показать / скрыть главное окно
+- `Ctrl + V` *(в приложении)* — вставить медиа из буфера для загрузки
+- `Ctrl + R` / `F5` *(в приложении)* — плавное обновление списка мемов
+
+### Свой сервер
+
+Подробная пошаговая инструкция (зависимости, защищённый `systemd`, **Caddy** и **Nginx**, `ffmpeg` / `yt-dlp`, бэкапы и обновление):
+**[docs/SERVER_SETUP.md](docs/SERVER_SETUP.md)**
+
+</details>
 
 ---
 
@@ -95,6 +148,7 @@ Grab the latest build from **[GitHub Releases](https://github.com/thedreamty/sni
 - **Installer (`SNIPE_x.x.x_x64-setup.exe`)** — standard Windows installer with Start Menu shortcut and clean uninstall.
 - **Portable (`snipe.exe`)** — single standalone executable, no installation required. Drop it anywhere and run it. Supports one-click in-app self-updates (`Settings → Updates`).
 
+> [!NOTE]
 > **Windows SmartScreen:** Because release builds are unsigned open-source binaries, Windows may show *"Windows protected your PC"* on first launch. Click **More info → Run anyway** (or build from source below).
 
 #### First Launch
@@ -103,6 +157,7 @@ Grab the latest build from **[GitHub Releases](https://github.com/thedreamty/sni
 2. Enter your server URL (e.g. `https://snipe.example.com`) — either your own self-hosted server or one your friend runs.
 3. Switch to **Invite signup**, enter your invite code, pick a username and password (8+ characters), and you're in.
 
+> [!TIP]
 > There is **no default public server** baked into official builds. You control which server you connect to.
 
 ---
