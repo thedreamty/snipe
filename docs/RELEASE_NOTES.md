@@ -1,7 +1,13 @@
 <!-- en -->
-## SNIPE v1.1.0
+## SNIPE v1.1.1
 
-### Highlights
+### Bug Fixes
+- **Reliable Auto-Updater (Installer & Portable)** — Installed builds now download and run the NSIS installer cleanly with `/UPDATE /P /R` instead of replacing `snipe.exe` directly; portable builds now wait for the exiting process PID and retry file replacement so an update never silently falls back to the old version.
+- **Single-Instance Guard** — Launching SNIPE while it is already running in the tray now restores and focuses the existing window instead of opening a duplicate instance.
+- **Autostart Path Sync** — Automatically updates the Windows autostart registry entry to the active executable path after upgrading or moving from portable to installer.
+- **Clean Self-Host Shutdown on Update** — Stops any running built-in local host before applying updates and removes leftover `snipe.exe.new` files on startup.
+
+### Highlights (from v1.1.0)
 - **Built-in Windows Self-Host** — Start your own private SNIPE server in one click right inside `snipe.exe` (works over LAN, Radmin VPN, and Tailscale, and serves the web UI over numeric IP too).
 - **Server Profiles** — Switch between different friends' servers in one click without signing out.
 - **No More Focus Stealing** — Incoming overlays never interrupt typing, mouse clicks, or fullscreen-borderless games.
@@ -15,9 +21,15 @@
 <!-- /en -->
 
 <!-- ru -->
-## SNIPE v1.1.0
+## SNIPE v1.1.1
 
-### Главное в обновлении
+### Исправления
+- **Надёжное автообновление (установщик и portable)** — установленная версия теперь скачивает и тихо запускает NSIS-установщик с `/UPDATE /P /R` вместо перезаписи `snipe.exe`; portable ждёт реального завершения процесса по PID и повторяет замену файла, чтобы никогда не запускалась старая версия.
+- **Защита от повторного запуска** — если SNIPE уже работает в трее, повторный запуск просто разворачивает существующее окно вместо создания второй копии.
+- **Автосинхронизация пути автозапуска** — при старте запись автозапуска Windows автоматически обновляется на текущий путь к `snipe.exe`.
+- **Корректная остановка локального хоста при обновлении** — встроенный сервер останавливается перед установкой обновления, а оставшийся `snipe.exe.new` подчищается при запуске.
+
+### Главное в обновлении (из v1.1.0)
 - **Свой хост прямо на Windows** — запускайте личный сервер SNIPE одной кнопкой внутри `snipe.exe` (работает по локалке, Radmin VPN и Tailscale, плюс открывается по цифровому IP в браузере).
 - **Профили серверов** — переключайтесь между разными серверами друзей в один клик без выхода из аккаунта.
 - **Оверлей больше не сбивает ввод** — появление мема не перехватывает фокус, нажатия клавиш и работу мыши в играх и программах.

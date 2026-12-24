@@ -23,6 +23,12 @@ export interface ChangelogBundle {
 export const LATEST_CHANGELOG: ChangelogBundle = {
   ru: [
     {
+      icon: 'sparkles',
+      title: 'Надёжные обновления и защита от дублей',
+      description:
+        'Автообновление теперь правильно обновляет и установленную версию, и portable (ждёт полного закрытия программы без отката на старую версию). Путь автозапуска обновляется сам, а повторный запуск просто открывает уже запущенное окно.',
+    },
+    {
       icon: 'server',
       title: 'Свой хост прямо на Windows',
       description:
@@ -72,6 +78,12 @@ export const LATEST_CHANGELOG: ChangelogBundle = {
     },
   ],
   en: [
+    {
+      icon: 'sparkles',
+      title: 'Reliable auto-updates & single-instance guard',
+      description:
+        'In-app updates now properly upgrade both installer and portable builds (waiting for a clean exit instead of rolling back). Autostart path updates automatically, and launching SNIPE again focuses the running window.',
+    },
     {
       icon: 'server',
       title: 'Built-in Windows server host',

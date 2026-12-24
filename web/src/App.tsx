@@ -423,7 +423,7 @@ function MainApp() {
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab | undefined>(undefined);
   const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
-  const [appVersion, setAppVersion] = useState('1.1.0');
+  const [appVersion, setAppVersion] = useState('1.1.1');
   const [isDragging, setIsDragging] = useState(false);
   const dragCounterRef = useRef(0);
 
@@ -701,7 +701,7 @@ function MainApp() {
     if (!authReady) return;
     let cancelled = false;
     (async () => {
-      const ver = isTauri() ? await getDesktopVersion().catch(() => '1.1.0') : '1.1.0';
+      const ver = isTauri() ? await getDesktopVersion().catch(() => '1.1.1') : '1.1.1';
       if (cancelled) return;
       setAppVersion(ver);
       const lastSeen = getLastSeenVersion();

@@ -60,7 +60,7 @@
 
 Скачайте актуальный релиз на странице **[GitHub Releases](https://github.com/thedreamty/snipe/releases/latest)**:
 
-- **Установщик (`SNIPE_1.1.0_x64-setup.exe`)** — обычная установка с ярлыком в меню «Пуск» и чистым удалением.
+- **Установщик (`SNIPE_1.1.1_x64-setup.exe`)** — обычная установка с ярлыком в меню «Пуск» и чистым удалением.
 - **Portable (`snipe.exe`)** — один автономный файл без установки (внутри уже встроен локальный сервер). Поддерживает автообновление прямо из **Настройки → Приложение → Обновления**.
 
 При первом запуске можно либо ввести адрес существующего сервера (например, `https://snipe.example.com` или `http://26.x.x.x:8090`), либо нажать **«Свой хост на этом ПК»** и запустить собственный сервер в один клик.
@@ -144,7 +144,7 @@ No algorithms, no public feeds, no subscriptions. Everything stays on your own m
 
 Grab the latest build from **[GitHub Releases](https://github.com/thedreamty/snipe/releases/latest)**:
 
-- **Installer (`SNIPE_1.1.0_x64-setup.exe`)** — standard Windows installer with Start Menu shortcut and clean uninstall.
+- **Installer (`SNIPE_1.1.1_x64-setup.exe`)** — standard Windows installer with Start Menu shortcut and clean uninstall.
 - **Portable (`snipe.exe`)** — single standalone executable with no installation required and the full SNIPE server embedded inside. Supports one-click in-app self-updates (`Settings → App → Updates`).
 
 > [!NOTE]
@@ -246,7 +246,7 @@ npx @tauri-apps/cli@2 build --bundles nsis
 
 Outputs:
 - Portable (with embedded server): `desktop/src-tauri/target/release/snipe.exe`
-- Installer: `desktop/src-tauri/target/release/bundle/nsis/SNIPE_1.1.0_x64-setup.exe`
+- Installer: `desktop/src-tauri/target/release/bundle/nsis/SNIPE_1.1.1_x64-setup.exe`
 
 ---
 

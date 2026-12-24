@@ -653,6 +653,41 @@ fn open_external_url(url: String) -> Result<(), String> {
 #[cfg(target_os = "windows")]
 const RUN_KEY_PATH: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
+#[cfg(target_os = "windows")]
+fn sync_autostart_path() {
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
+    use winreg::RegKey;
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    if let Ok(key) = hkcu.open_subkey_with_flags(RUN_KEY_PATH, KEY_READ | KEY_WRITE) {
+        if let Ok(existing) = key.get_value::<String, _>("SNIPE") {
+            if let Ok(exe) = std::env::current_exe() {
+                let quoted = format!("\"{}\"", exe.to_string_lossy());
+                if existing != quoted {
+                    let _ = key.set_value("SNIPE", &quoted);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn sync_autostart_path() {}
+
+fn cleanup_stale_update_artifact() {
+    if let Ok(exe) = std::env::current_exe() {
+        let is_new = exe
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("new"));
+        if !is_new {
+            let stale = exe.with_extension("exe.new");
+            if stale.is_file() {
+                let _ = std::fs::remove_file(stale);
+            }
+        }
+    }
+}
+
 #[tauri::command]
 fn get_autostart() -> Result<bool, String> {
     #[cfg(target_os = "windows")]
@@ -701,6 +736,13 @@ fn set_autostart(enabled: bool) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.show();
+                let _ = main.unminimize();
+                let _ = main.set_focus();
+            }
+        }))
         .manage(DndState(AtomicBool::new(false)))
         .manage(ClickToCloseState(AtomicBool::new(false)))
         .manage(CloseToTrayState(AtomicBool::new(true)))
@@ -746,6 +788,9 @@ pub fn run() {
                 .build(),
         )
         .setup(move |app| {
+            sync_autostart_path();
+            cleanup_stale_update_artifact();
+
             if let Some(overlay) = app.get_webview_window("overlay") {
                 apply_overlay_no_activate(&overlay);
                 let _ = overlay.set_ignore_cursor_events(true);
