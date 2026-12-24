@@ -6,6 +6,7 @@ import {
   Download,
   Gamepad2,
   Globe,
+  HardDrive,
   KeyRound,
   Keyboard,
   Link2,
@@ -30,6 +31,7 @@ import {
   DEFAULT_HOTKEYS,
   apiFetch,
   checkDesktopUpdate,
+  formatBytes,
   getDesktopAutostart,
   getDesktopVersion,
   getGithubRepo,
@@ -37,6 +39,7 @@ import {
   installDesktopUpdate,
   isTauri,
   listActiveProcesses,
+  listDesktopMonitors,
   resolveMediaUrl,
   saveOverlaySettings,
   setDesktopAutostart,
@@ -45,6 +48,7 @@ import {
   setDesktopExcludedProcesses,
   setDesktopMaxQueue,
   setDesktopOverlayAppearance,
+  setDesktopOverlayMonitor,
   setDesktopOverlayVolume,
   setGithubRepo,
   syncDesktopDnd,
@@ -56,10 +60,12 @@ import { LocalHostPanel } from './LocalHostPanel';
 import type { I18nDict } from '../lib/i18n';
 import type {
   ActiveProcessInfo,
+  AdminServerSettings,
   HotkeyConfig,
   Invite,
   LangSetting,
   Meme,
+  MonitorInfo,
   OverlayPosition,
   OverlaySettings,
   ResolvedLang,
@@ -78,7 +84,8 @@ export type SettingsTab =
   | 'privacy'
   | 'profiles'
   | 'users'
-  | 'invites';
+  | 'invites'
+  | 'storage';
 type InviteFilter = 'active' | 'used' | 'all';
 
 interface Props {
@@ -192,6 +199,14 @@ export function SettingsModal({
     null
   );
   const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
+  const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
+
+  // Admin storage settings
+  const [storageSettings, setStorageSettings] = useState<AdminServerSettings | null>(null);
+  const [storageInputMb, setStorageInputMb] = useState<string>('');
+  const [storageLoading, setStorageLoading] = useState(false);
+  const [storageSaving, setStorageSaving] = useState(false);
+  const [storageMsg, setStorageMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   // Desktop options
   const [autostart, setAutostart] = useState(false);
@@ -205,7 +220,7 @@ export function SettingsModal({
   const [loadingApps, setLoadingApps] = useState(false);
 
   // Updater
-  const [appVersion, setAppVersion] = useState('1.1.1');
+  const [appVersion, setAppVersion] = useState('1.2.0');
   const [repoInput, setRepoInput] = useState(getGithubRepo());
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(initialUpdateInfo);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -266,6 +281,66 @@ export function SettingsModal({
       void refreshActiveApps();
     }
   }, [desktop, activeTab]);
+
+  useEffect(() => {
+    if (desktop && activeTab === 'overlay') {
+      listDesktopMonitors()
+        .then(setMonitors)
+        .catch(() => {});
+    }
+  }, [desktop, activeTab]);
+
+  useEffect(() => {
+    if (!user.is_admin || activeTab !== 'storage') return;
+    let cancelled = false;
+    setStorageLoading(true);
+    setStorageMsg(null);
+    apiFetch<AdminServerSettings>('/api/admin/settings')
+      .then((res) => {
+        if (cancelled) return;
+        setStorageSettings(res);
+        setStorageInputMb(String(res.max_total_storage_mb));
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setStorageMsg({
+          kind: 'err',
+          text: err instanceof Error ? err.message : 'Failed to load settings',
+        });
+      })
+      .finally(() => {
+        if (!cancelled) setStorageLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user.is_admin, activeTab]);
+
+  async function handleSaveStorageLimit() {
+    const parsed = parseInt(storageInputMb.trim(), 10);
+    if (!Number.isFinite(parsed) || parsed < 64 || parsed > 1_048_576) {
+      setStorageMsg({ kind: 'err', text: t.storageLimitInvalid });
+      return;
+    }
+    setStorageSaving(true);
+    setStorageMsg(null);
+    try {
+      const res = await apiFetch<AdminServerSettings>('/api/admin/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({ max_total_storage_mb: parsed }),
+      });
+      setStorageSettings(res);
+      setStorageInputMb(String(res.max_total_storage_mb));
+      setStorageMsg({ kind: 'ok', text: t.storageLimitSaved });
+    } catch (err) {
+      setStorageMsg({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Failed to save storage limit',
+      });
+    } finally {
+      setStorageSaving(false);
+    }
+  }
 
   async function refreshActiveApps() {
     setLoadingApps(true);
@@ -334,6 +409,7 @@ export function SettingsModal({
             items: [
               { id: 'users' as SettingsTab, label: t.stUsers, icon: Users },
               { id: 'invites' as SettingsTab, label: t.stInvites, icon: KeyRound },
+              { id: 'storage' as SettingsTab, label: t.stStorage, icon: HardDrive },
             ],
           },
         ]
@@ -634,9 +710,56 @@ export function SettingsModal({
           </nav>
 
           {/* Tab body */}
-          <div className="flex-1 min-h-0 p-6 overflow-y-auto space-y-5">
+          <div className="flex-1 min-h-0 p-6 overflow-y-auto">
+          <div key={activeTab} className="animate-tab-enter space-y-5">
           {activeTab === 'overlay' && desktop && (
             <>
+              {monitors.length > 1 && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-[12px] font-mono-ui uppercase tracking-wider text-[#888888]">
+                    <Monitor className="w-4 h-4" strokeWidth={2.2} />
+                    <span>{t.overlayMonitor}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        update({ monitorName: null });
+                        setDesktopOverlayMonitor(null).catch(() => {});
+                      }}
+                      className={`h-9 px-3 rounded-lg text-[12px] font-mono-ui border transition-all duration-75 ${
+                        !settings.monitorName
+                          ? 'bg-white text-black border-white font-semibold'
+                          : 'bg-black text-[#AAAAAA] border-[#262626] hover:border-[#4A4A4A] hover:text-white'
+                      }`}
+                    >
+                      {t.primaryMonitor}
+                    </button>
+                    {monitors.map((m) => {
+                      const active = settings.monitorName === m.name;
+                      return (
+                        <button
+                          key={m.name}
+                          type="button"
+                          onClick={() => {
+                            update({ monitorName: m.name });
+                            setDesktopOverlayMonitor(m.name).catch(() => {});
+                          }}
+                          className={`h-9 px-3 rounded-lg text-[12px] font-mono-ui border transition-all duration-75 ${
+                            active
+                              ? 'bg-white text-black border-white font-semibold'
+                              : 'bg-black text-[#AAAAAA] border-[#262626] hover:border-[#4A4A4A] hover:text-white'
+                          }`}
+                        >
+                          {m.label}
+                          {m.isPrimary ? ` · ${t.primaryMonitor}` : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center justify-between">
                 <span className="text-[12px] font-mono-ui uppercase tracking-wider text-[#888888]">
                   {t.screenCorner}
@@ -1511,6 +1634,156 @@ export function SettingsModal({
             </div>
           )}
 
+          {activeTab === 'storage' && user.is_admin && (
+            <div className="space-y-5">
+              <div>
+                <div className="flex items-center gap-2 text-[12px] font-mono-ui uppercase tracking-wider text-[#888888]">
+                  <HardDrive className="w-4 h-4" strokeWidth={2.2} />
+                  <span>{t.storageLimitTitle}</span>
+                </div>
+                <p className="text-[12px] text-[#666666] mt-1">{t.storageLimitHint}</p>
+              </div>
+
+              {storageLoading && !storageSettings ? (
+                <div className="py-10 text-center text-[13px] font-mono-ui text-[#666666] border border-[#1E1E1E] rounded-xl bg-black">
+                  {t.loading}
+                </div>
+              ) : (
+                <>
+                  {storageSettings && (() => {
+                    const used = storageSettings.used_bytes;
+                    const limit = Math.max(1, storageSettings.max_total_storage_bytes);
+                    const pct = Math.min(100, (used / limit) * 100);
+                    const remaining = Math.max(0, storageSettings.max_total_storage_bytes - used);
+                    const high = pct >= 90 || used > storageSettings.max_total_storage_bytes;
+                    return (
+                      <div className="p-4 bg-black border border-[#1E1E1E] rounded-xl space-y-3">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-[20px] font-semibold font-mono-ui text-white">
+                            {formatBytes(used)}
+                          </span>
+                          <span className="text-[12px] font-mono-ui text-[#888888]">
+                            {t.storageOfLimit} {formatBytes(storageSettings.max_total_storage_bytes)} ({pct.toFixed(pct >= 10 ? 0 : 1)}%)
+                          </span>
+                        </div>
+                        <div className="h-2 w-full bg-[#181818] rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-150 ${
+                              high ? 'bg-[#FF5F5F]' : 'bg-white'
+                            }`}
+                            style={{ width: `${Math.max(used > 0 ? 1 : 0, pct)}%` }}
+                          />
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 pt-1 text-[11px] font-mono-ui">
+                          <div>
+                            <div className="text-[#666666] uppercase">{t.storageRemaining}</div>
+                            <div className="text-[#DDDDDD] mt-0.5">{formatBytes(remaining)}</div>
+                          </div>
+                          <div>
+                            <div className="text-[#666666] uppercase">{t.storageFiles}</div>
+                            <div className="text-[#DDDDDD] mt-0.5">{storageSettings.meme_count}</div>
+                          </div>
+                          <div>
+                            <div className="text-[#666666] uppercase">{t.storageMaxFile}</div>
+                            <div className="text-[#DDDDDD] mt-0.5">{storageSettings.max_upload_mb} MB</div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap gap-1.5">
+                      {[512, 1024, 2048, 5120, 10240, 25600, 51200].map((presetMb) => {
+                        const label =
+                          presetMb >= 1024
+                            ? `${presetMb / 1024} GB`
+                            : `${presetMb} MB`;
+                        const active = parseInt(storageInputMb, 10) === presetMb;
+                        return (
+                          <button
+                            key={presetMb}
+                            type="button"
+                            onClick={() => {
+                              setStorageInputMb(String(presetMb));
+                              setStorageMsg(null);
+                            }}
+                            className={`h-8 px-3 rounded-lg text-[12px] font-mono-ui border transition-all duration-75 ${
+                              active
+                                ? 'bg-white text-black border-white font-semibold'
+                                : 'bg-black text-[#AAAAAA] border-[#262626] hover:border-[#4A4A4A] hover:text-white'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-end gap-2">
+                      <div className="flex-1 min-w-0">
+                        <label className="flex items-center justify-between text-[11px] font-mono-ui uppercase tracking-wider text-[#777777] mb-1.5">
+                          <span>{t.storageLimitMb}</span>
+                          {(() => {
+                            const n = parseInt(storageInputMb, 10);
+                            if (!Number.isFinite(n) || n <= 0) return null;
+                            return (
+                              <span className="text-[#AAAAAA]">
+                                ≈ {n >= 1024 ? `${(n / 1024).toFixed(n % 1024 === 0 ? 0 : 2)} GB` : `${n} MB`}
+                              </span>
+                            );
+                          })()}
+                        </label>
+                        <input
+                          type="number"
+                          min={64}
+                          max={1048576}
+                          step={64}
+                          value={storageInputMb}
+                          onChange={(e) => {
+                            setStorageInputMb(e.target.value);
+                            setStorageMsg(null);
+                          }}
+                          className="w-full h-10 px-3.5 bg-black border border-[#262626] focus:border-[#666666] rounded-lg text-[13px] font-mono-ui text-white outline-none"
+                        />
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveStorageLimit()}
+                        disabled={storageSaving}
+                        className="h-10 px-5 bg-white hover:bg-[#E5E5E5] active:scale-[0.98] disabled:opacity-50 text-black text-[13px] font-semibold rounded-lg shrink-0 transition-all duration-75"
+                      >
+                        {storageSaving ? t.loading : t.save}
+                      </button>
+                    </div>
+                  </div>
+
+                  {storageSettings &&
+                    Number.isFinite(parseInt(storageInputMb, 10)) &&
+                    parseInt(storageInputMb, 10) >= 64 &&
+                    parseInt(storageInputMb, 10) * 1024 * 1024 < storageSettings.used_bytes && (
+                      <div className="text-[12px] text-[#FF5F5F] bg-[#1A0909] border border-[#3B1515] rounded-lg px-4 py-2.5">
+                        {t.storageLimitWarning}
+                      </div>
+                    )}
+
+                  {storageMsg && (
+                    <div
+                      className={`text-[13px] rounded-lg px-4 py-2.5 border ${
+                        storageMsg.kind === 'ok'
+                          ? 'text-white bg-[#111111] border-[#333333]'
+                          : 'text-[#FF5F5F] bg-[#1A0909] border-[#3B1515]'
+                      }`}
+                    >
+                      {storageMsg.text}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
           {activeTab === 'invites' && user.is_admin && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1619,6 +1892,7 @@ export function SettingsModal({
               </div>
             </div>
           )}
+          </div>
         </div>
         </div>
       </div>

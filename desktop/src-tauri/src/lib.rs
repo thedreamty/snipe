@@ -29,7 +29,19 @@ struct ClickToCloseState(AtomicBool);
 struct CloseToTrayState(AtomicBool);
 pub(crate) struct LangState(pub Mutex<String>);
 struct MaxQueueState(AtomicUsize);
+struct OverlayMonitorState(Mutex<Option<String>>);
 struct ExcludedProcessesState(Mutex<Vec<String>>);
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorInfo {
+    pub name: String,
+    pub label: String,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f64,
+    pub is_primary: bool,
+}
 
 #[derive(Default)]
 struct OverlayQueue {
@@ -118,11 +130,30 @@ pub struct OverlayAppearanceEvent {
 
 fn compute_overlay_rect(
     window: &tauri::WebviewWindow,
+    monitor_name: Option<&str>,
     position: &str,
     logical_w: f64,
     logical_h: f64,
 ) -> Option<(i32, i32, i32, i32)> {
-    let monitor = window.primary_monitor().ok()??;
+    let selected = monitor_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|target| {
+            let monitors = window.available_monitors().ok()?;
+            monitors.into_iter().enumerate().find_map(|(idx, m)| {
+                let by_name = m.name().map(|n| n.as_str()) == Some(target);
+                let by_fallback = format!("display-{}", idx) == target;
+                if by_name || by_fallback {
+                    Some(m)
+                } else {
+                    None
+                }
+            })
+        });
+    let monitor = match selected {
+        Some(m) => m,
+        None => window.primary_monitor().ok()??,
+    };
     let scale = monitor.scale_factor();
     let size = monitor.size();
     let pos = monitor.position();
@@ -147,18 +178,25 @@ fn compute_overlay_rect(
 }
 
 #[cfg(target_os = "windows")]
-fn apply_overlay_no_activate(window: &tauri::WebviewWindow) {
+fn set_overlay_ex_style(window: &tauri::WebviewWindow, click_through: bool) {
     use windows_sys::Win32::{
         Foundation::HWND,
         UI::WindowsAndMessaging::{
             GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            WS_EX_TRANSPARENT,
         },
     };
+    let _ = window.set_ignore_cursor_events(click_through);
     if let Ok(raw) = window.hwnd() {
         let hwnd = raw.0 as HWND;
         unsafe {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let next = ex | (WS_EX_NOACTIVATE as isize) | (WS_EX_TOOLWINDOW as isize);
+            let mut next = ex | (WS_EX_NOACTIVATE as isize) | (WS_EX_TOOLWINDOW as isize);
+            if click_through {
+                next |= WS_EX_TRANSPARENT as isize;
+            } else {
+                next &= !(WS_EX_TRANSPARENT as isize);
+            }
             if next != ex {
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
             }
@@ -167,14 +205,52 @@ fn apply_overlay_no_activate(window: &tauri::WebviewWindow) {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn apply_overlay_no_activate(_window: &tauri::WebviewWindow) {}
+fn set_overlay_ex_style(window: &tauri::WebviewWindow, click_through: bool) {
+    let _ = window.set_ignore_cursor_events(click_through);
+}
+
+#[cfg(target_os = "windows")]
+fn hide_overlay_completely(window: &tauri::WebviewWindow) {
+    use windows_sys::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{
+            SetWindowPos, ShowWindow, HWND_NOTOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+            SWP_NOOWNERZORDER, SWP_NOSIZE, SW_HIDE,
+        },
+    };
+    set_overlay_ex_style(window, true);
+    if let Ok(raw) = window.hwnd() {
+        let hwnd = raw.0 as HWND;
+        unsafe {
+            ShowWindow(hwnd, SW_HIDE);
+            SetWindowPos(
+                hwnd,
+                HWND_NOTOPMOST,
+                -32000,
+                -32000,
+                0,
+                0,
+                SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSIZE,
+            );
+        }
+    }
+    let _ = window.hide();
+}
+
+#[cfg(not(target_os = "windows"))]
+fn hide_overlay_completely(window: &tauri::WebviewWindow) {
+    set_overlay_ex_style(window, true);
+    let _ = window.hide();
+}
 
 #[cfg(target_os = "windows")]
 fn show_overlay_no_activate(
     window: &tauri::WebviewWindow,
+    monitor_name: Option<&str>,
     position: &str,
     logical_w: f64,
     logical_h: f64,
+    click_to_close: bool,
 ) {
     use windows_sys::Win32::{
         Foundation::HWND,
@@ -183,10 +259,10 @@ fn show_overlay_no_activate(
             SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
         },
     };
-    apply_overlay_no_activate(window);
+    set_overlay_ex_style(window, !click_to_close);
     if let (Ok(raw), Some((x, y, w, h))) = (
         window.hwnd(),
-        compute_overlay_rect(window, position, logical_w, logical_h),
+        compute_overlay_rect(window, monitor_name, position, logical_w, logical_h),
     ) {
         let hwnd = raw.0 as HWND;
         unsafe {
@@ -203,7 +279,9 @@ fn show_overlay_no_activate(
         }
     } else {
         let _ = window.set_size(LogicalSize::new(logical_w, logical_h));
-        if let Some((x, y, _, _)) = compute_overlay_rect(window, position, logical_w, logical_h) {
+        if let Some((x, y, _, _)) =
+            compute_overlay_rect(window, monitor_name, position, logical_w, logical_h)
+        {
             let _ = window.set_position(PhysicalPosition::new(x, y));
         }
     }
@@ -212,12 +290,17 @@ fn show_overlay_no_activate(
 #[cfg(not(target_os = "windows"))]
 fn show_overlay_no_activate(
     window: &tauri::WebviewWindow,
+    monitor_name: Option<&str>,
     position: &str,
     logical_w: f64,
     logical_h: f64,
+    click_to_close: bool,
 ) {
+    set_overlay_ex_style(window, !click_to_close);
     let _ = window.set_size(LogicalSize::new(logical_w, logical_h));
-    if let Some((x, y, _, _)) = compute_overlay_rect(window, position, logical_w, logical_h) {
+    if let Some((x, y, _, _)) =
+        compute_overlay_rect(window, monitor_name, position, logical_w, logical_h)
+    {
         let _ = window.set_position(PhysicalPosition::new(x, y));
     }
     let _ = window.show();
@@ -226,6 +309,7 @@ fn show_overlay_no_activate(
 #[cfg(target_os = "windows")]
 fn reposition_overlay_no_activate(
     window: &tauri::WebviewWindow,
+    monitor_name: Option<&str>,
     position: &str,
     logical_w: f64,
     logical_h: f64,
@@ -236,7 +320,7 @@ fn reposition_overlay_no_activate(
     };
     if let (Ok(raw), Some((x, y, w, h))) = (
         window.hwnd(),
-        compute_overlay_rect(window, position, logical_w, logical_h),
+        compute_overlay_rect(window, monitor_name, position, logical_w, logical_h),
     ) {
         let hwnd = raw.0 as HWND;
         unsafe {
@@ -256,12 +340,15 @@ fn reposition_overlay_no_activate(
 #[cfg(not(target_os = "windows"))]
 fn reposition_overlay_no_activate(
     window: &tauri::WebviewWindow,
+    monitor_name: Option<&str>,
     position: &str,
     logical_w: f64,
     logical_h: f64,
 ) {
     let _ = window.set_size(LogicalSize::new(logical_w, logical_h));
-    if let Some((x, y, _, _)) = compute_overlay_rect(window, position, logical_w, logical_h) {
+    if let Some((x, y, _, _)) =
+        compute_overlay_rect(window, monitor_name, position, logical_w, logical_h)
+    {
         let _ = window.set_position(PhysicalPosition::new(x, y));
     }
 }
@@ -280,12 +367,24 @@ fn toggle_main_window(app: &AppHandle) {
 
 fn show_and_emit(app: &AppHandle, payload: OverlayPayload, position: String, queue_len: usize) {
     let click_to_close = app.state::<ClickToCloseState>().0.load(Ordering::Relaxed);
+    let monitor_name = app
+        .state::<OverlayMonitorState>()
+        .0
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
     let user_scale = payload.scale.clamp(0.5, 1.5) as f64;
     let logical_w = (OVERLAY_W as f64 * user_scale).round();
     let logical_h = (OVERLAY_H as f64 * user_scale).round();
     if let Some(overlay) = app.get_webview_window("overlay") {
-        let _ = overlay.set_ignore_cursor_events(!click_to_close);
-        show_overlay_no_activate(&overlay, &position, logical_w, logical_h);
+        show_overlay_no_activate(
+            &overlay,
+            monitor_name.as_deref(),
+            &position,
+            logical_w,
+            logical_h,
+            click_to_close,
+        );
         let _ = overlay.emit(
             "snipe:play",
             OverlayPlayEvent {
@@ -318,7 +417,7 @@ fn advance_queue(app: &AppHandle) {
         show_and_emit(app, payload, position, remaining);
     } else if let Some(overlay) = app.get_webview_window("overlay") {
         let _ = overlay.emit("snipe:stop", ());
-        let _ = overlay.hide();
+        hide_overlay_completely(&overlay);
     }
 }
 
@@ -332,7 +431,7 @@ fn clear_queue_and_hide(app: &AppHandle) {
     }
     if let Some(overlay) = app.get_webview_window("overlay") {
         let _ = overlay.emit("snipe:stop", ());
-        let _ = overlay.hide();
+        hide_overlay_completely(&overlay);
     }
 }
 
@@ -556,10 +655,22 @@ fn set_overlay_appearance(
         cur_pos_out
     };
     if let Some(pos) = active_pos {
+        let monitor_name = app
+            .state::<OverlayMonitorState>()
+            .0
+            .lock()
+            .ok()
+            .and_then(|g| g.clone());
         if let Some(overlay) = app.get_webview_window("overlay") {
             let logical_w = (OVERLAY_W as f64 * s as f64).round();
             let logical_h = (OVERLAY_H as f64 * s as f64).round();
-            reposition_overlay_no_activate(&overlay, &pos, logical_w, logical_h);
+            reposition_overlay_no_activate(
+                &overlay,
+                monitor_name.as_deref(),
+                &pos,
+                logical_w,
+                logical_h,
+            );
             let _ = overlay.emit(
                 "snipe:appearance-changed",
                 OverlayAppearanceEvent {
@@ -567,6 +678,73 @@ fn set_overlay_appearance(
                     opacity: o,
                     position: pos,
                 },
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn list_monitors(app: AppHandle) -> Vec<MonitorInfo> {
+    let primary = app.primary_monitor().ok().flatten();
+    let Ok(monitors) = app.available_monitors() else {
+        return Vec::new();
+    };
+    monitors
+        .into_iter()
+        .enumerate()
+        .map(|(idx, m)| {
+            let size = m.size();
+            let pos = m.position();
+            let is_primary = primary.as_ref().is_some_and(|p| {
+                p.name() == m.name() && p.position() == pos && p.size() == size
+            });
+            let name = m
+                .name()
+                .cloned()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("display-{}", idx));
+            let label = format!("#{} ({}×{})", idx + 1, size.width, size.height);
+            MonitorInfo {
+                name,
+                label,
+                width: size.width,
+                height: size.height,
+                scale_factor: m.scale_factor(),
+                is_primary,
+            }
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn set_overlay_monitor(
+    app: AppHandle,
+    monitor_state: State<'_, OverlayMonitorState>,
+    queue_state: State<'_, OverlayQueueState>,
+    monitor_name: Option<String>,
+) -> Result<(), String> {
+    let normalized = monitor_name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if let Ok(mut g) = monitor_state.0.lock() {
+        *g = normalized.clone();
+    }
+    let active = queue_state
+        .0
+        .lock()
+        .ok()
+        .and_then(|q| q.current.as_ref().map(|(p, pos)| (p.scale, pos.clone())));
+    if let Some((scale, pos)) = active {
+        if let Some(overlay) = app.get_webview_window("overlay") {
+            let logical_w = (OVERLAY_W as f64 * scale.clamp(0.5, 1.5) as f64).round();
+            let logical_h = (OVERLAY_H as f64 * scale.clamp(0.5, 1.5) as f64).round();
+            reposition_overlay_no_activate(
+                &overlay,
+                normalized.as_deref(),
+                &pos,
+                logical_w,
+                logical_h,
             );
         }
     }
@@ -591,11 +769,19 @@ fn set_tray_lang(app: AppHandle, lang_state: State<'_, LangState>, lang: String)
 fn set_click_to_close(
     app: AppHandle,
     flag: State<'_, ClickToCloseState>,
+    queue_state: State<'_, OverlayQueueState>,
     enabled: bool,
 ) -> Result<(), String> {
     flag.0.store(enabled, Ordering::Relaxed);
-    if let Some(overlay) = app.get_webview_window("overlay") {
-        let _ = overlay.set_ignore_cursor_events(!enabled);
+    let has_active = queue_state
+        .0
+        .lock()
+        .map(|q| q.current.is_some())
+        .unwrap_or(false);
+    if has_active {
+        if let Some(overlay) = app.get_webview_window("overlay") {
+            set_overlay_ex_style(&overlay, !enabled);
+        }
     }
     Ok(())
 }
@@ -748,6 +934,7 @@ pub fn run() {
         .manage(CloseToTrayState(AtomicBool::new(true)))
         .manage(LangState(Mutex::new("ru".to_string())))
         .manage(MaxQueueState(AtomicUsize::new(10)))
+        .manage(OverlayMonitorState(Mutex::new(None)))
         .manage(local_host::LocalHostState::default())
         .manage(ExcludedProcessesState(Mutex::new(Vec::new())))
         .manage(OverlayQueueState(Mutex::new(OverlayQueue::default())))
@@ -792,9 +979,7 @@ pub fn run() {
             cleanup_stale_update_artifact();
 
             if let Some(overlay) = app.get_webview_window("overlay") {
-                apply_overlay_no_activate(&overlay);
-                let _ = overlay.set_ignore_cursor_events(true);
-                let _ = overlay.hide();
+                hide_overlay_completely(&overlay);
             }
 
             if let Some(main) = app.get_webview_window("main") {
@@ -840,6 +1025,16 @@ pub fn run() {
                         tray::refresh_tray_menu(app);
                         let _ = app.emit("snipe:dnd-changed", next);
                     }
+                    "dnd_15m" | "dnd_1h" | "dnd_3h" => {
+                        let minutes: u64 = match event.id.as_ref() {
+                            "dnd_15m" => 15,
+                            "dnd_1h" => 60,
+                            _ => 180,
+                        };
+                        app.state::<DndState>().0.store(true, Ordering::Relaxed);
+                        tray::refresh_tray_menu(app);
+                        let _ = app.emit("snipe:dnd-timed", minutes);
+                    }
                     "skip" => {
                         advance_queue(app);
                     }
@@ -883,6 +1078,8 @@ pub fn run() {
             set_max_queue,
             set_overlay_volume,
             set_overlay_appearance,
+            list_monitors,
+            set_overlay_monitor,
             set_tray_lang,
             set_click_to_close,
             update_shortcuts,

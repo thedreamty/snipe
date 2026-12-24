@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowUpDown,
   BarChart3,
   Bell,
   BellOff,
@@ -8,6 +9,7 @@ import {
   ChevronDown,
   Clock,
   Crosshair,
+  Dices,
   Film,
   FolderPlus,
   Globe,
@@ -15,6 +17,7 @@ import {
   Layers,
   Lock,
   LogOut,
+  Maximize2,
   Pencil,
   Play,
   Plus,
@@ -39,8 +42,13 @@ import { SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { WhatsNewModal } from './components/WhatsNewModal';
 import { getLastSeenVersion, setLastSeenVersion } from './lib/changelog';
 import { RoomModal } from './components/RoomModal';
-import { CollectionAssignModal, CollectionCreateModal } from './components/CollectionModal';
+import {
+  CollectionAssignModal,
+  CollectionCreateModal,
+  CollectionEditModal,
+} from './components/CollectionModal';
 import { EditMemeModal } from './components/EditMemeModal';
+import { MemePreviewModal } from './components/MemePreviewModal';
 import {
   getDict,
   getLangSetting,
@@ -61,6 +69,7 @@ import {
   getServerUrl,
   getToken,
   getWsUrl,
+  isSupportedMediaFile,
   isTauri,
   loadLocalHostConfig,
   loadOverlaySettings,
@@ -74,6 +83,7 @@ import {
   setDesktopCloseToTray,
   setDesktopExcludedProcesses,
   setDesktopMaxQueue,
+  setDesktopOverlayMonitor,
   setDesktopTrayLang,
   setToken,
   skipDesktopOverlay,
@@ -99,6 +109,7 @@ import type {
 } from './types';
 
 type Tab = 'all' | 'favorites' | 'video' | 'gif' | 'image' | 'audio' | 'collections' | 'feed' | 'stats';
+type SortMode = 'newest' | 'popular' | 'largest' | 'az';
 
 type SelectedTarget =
   | { kind: 'all' }
@@ -115,14 +126,76 @@ export function App() {
   return <MainApp />;
 }
 
-function MemePreview({ meme }: { meme: Meme }) {
+function CollectionCover({ urls }: { urls: string[] }) {
+  const clean = urls.slice(0, 4).map((u) => resolveMediaUrl(u));
+
+  if (clean.length === 0) {
+    return (
+      <div className="aspect-video bg-[#0C0C0C] flex items-center justify-center">
+        <ImageIcon className="w-7 h-7 text-[#333333]" strokeWidth={2} />
+      </div>
+    );
+  }
+
+  if (clean.length === 1) {
+    return (
+      <div className="aspect-video bg-black overflow-hidden">
+        <img src={clean[0]} alt="" loading="lazy" className="w-full h-full object-cover" />
+      </div>
+    );
+  }
+
+  if (clean.length === 2) {
+    return (
+      <div className="aspect-video bg-black grid grid-cols-2 grid-rows-1 gap-[1px] overflow-hidden">
+        {clean.map((src, i) => (
+          <img key={i} src={src} alt="" loading="lazy" className="w-full h-full object-cover" />
+        ))}
+      </div>
+    );
+  }
+
+  if (clean.length === 3) {
+    return (
+      <div className="aspect-video bg-black grid grid-cols-2 grid-rows-2 gap-[1px] overflow-hidden">
+        <img
+          src={clean[0]}
+          alt=""
+          loading="lazy"
+          className="w-full h-full object-cover row-span-2"
+        />
+        <img src={clean[1]} alt="" loading="lazy" className="w-full h-full object-cover" />
+        <img src={clean[2]} alt="" loading="lazy" className="w-full h-full object-cover" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="aspect-video bg-black grid grid-cols-2 grid-rows-2 gap-[1px] overflow-hidden">
+      {clean.map((src, i) => (
+        <img key={i} src={src} alt="" loading="lazy" className="w-full h-full object-cover" />
+      ))}
+    </div>
+  );
+}
+
+function MemePreview({ meme, onPreview }: { meme: Meme; onPreview: () => void }) {
   const [hovering, setHovering] = useState(false);
   const mediaUrl = resolveMediaUrl(meme.media_url);
   const thumbUrl = meme.thumb_url ? resolveMediaUrl(meme.thumb_url) : null;
 
   return (
     <div
-      className="relative aspect-video bg-black flex items-center justify-center overflow-hidden"
+      role="button"
+      tabIndex={0}
+      onClick={onPreview}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onPreview();
+        }
+      }}
+      className="relative aspect-video bg-black flex items-center justify-center overflow-hidden cursor-pointer group focus:outline-none focus-visible:ring-1 focus-visible:ring-white/60"
       onMouseEnter={() => setHovering(true)}
       onMouseLeave={() => setHovering(false)}
     >
@@ -168,6 +241,10 @@ function MemePreview({ meme }: { meme: Meme }) {
           <ImageIcon className="w-3 h-3" strokeWidth={2.2} />
         )}
         {meme.ext}
+      </span>
+
+      <span className="absolute top-2.5 right-2.5 w-7 h-7 rounded-md bg-black/80 border border-[#2A2A2A] text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-100 pointer-events-none">
+        <Maximize2 className="w-3.5 h-3.5" strokeWidth={2.2} />
       </span>
     </div>
   );
@@ -226,8 +303,10 @@ function MemeCard({
   onFav,
   onDelete,
   onEdit,
+  onPreview,
   onAssignCollection,
   onRemoveFromCollection,
+  onTagClick,
 }: {
   t: I18nDict;
   meme: Meme;
@@ -239,11 +318,14 @@ function MemeCard({
   onFav: () => void;
   onDelete: () => void;
   onEdit: () => void;
+  onPreview: () => void;
   onAssignCollection: () => void;
   onRemoveFromCollection?: () => void;
+  onTagClick?: (tag: string) => void;
 }) {
   const canDelete = meme.uploaded_by === user.id || user.is_admin;
   const [favAnim, setFavAnim] = useState(false);
+  const [snipeAnim, setSnipeAnim] = useState(false);
 
   function handleFavClick() {
     if (!meme.is_favorite) {
@@ -253,33 +335,71 @@ function MemeCard({
     onFav();
   }
 
+  function handleSnipeClick() {
+    setSnipeAnim(true);
+    window.setTimeout(() => setSnipeAnim(false), 380);
+    onSnipe();
+  }
+
   return (
     <article className="bg-[#0A0A0A] border border-[#222222] hover:border-[#404040] rounded-xl overflow-hidden flex flex-col transition-colors duration-75">
-      <MemePreview meme={meme} />
+      <MemePreview meme={meme} onPreview={onPreview} />
 
       <div className="p-4 flex flex-col gap-3.5 flex-1">
         <div className="min-w-0">
-          <h3 className="text-[15px] font-semibold text-white truncate">{meme.title}</h3>
+          <button
+            type="button"
+            onClick={onPreview}
+            className="text-left w-full text-[15px] font-semibold text-white hover:text-[#DDDDDD] truncate transition-colors duration-75"
+            title={t.previewMeme}
+          >
+            {meme.title}
+          </button>
           <div className="text-[12px] font-mono-ui text-[#777777] truncate mt-1">
             {meme.uploader_name} · {formatBytes(meme.size_bytes)}
-            {meme.tags ? ` · ${meme.tags}` : ''}
+            {meme.delivery_count ? ` · ${meme.delivery_count}` : ''}
           </div>
+          {meme.tags && (
+            <div className="flex flex-wrap items-center gap-1 mt-1.5">
+              {meme.tags
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean)
+                .slice(0, 4)
+                .map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onTagClick?.(tag);
+                    }}
+                    className="px-1.5 py-0.5 rounded bg-black border border-[#222222] hover:border-[#555555] text-[10px] font-mono-ui text-[#888888] hover:text-white transition-colors duration-75"
+                  >
+                    #{tag}
+                  </button>
+                ))}
+            </div>
+          )}
         </div>
 
         <div className="mt-auto flex items-center gap-1.5">
           <button
             type="button"
-            onClick={onSnipe}
+            onClick={handleSnipeClick}
             disabled={targetIsDnd}
-            className={`flex-1 h-10 px-3 text-[12px] font-semibold font-mono-ui tracking-wide rounded-lg inline-flex items-center justify-center gap-1.5 min-w-0 transition-all duration-75 ${
+            className={`relative overflow-hidden flex-1 h-10 px-3 text-[12px] font-semibold font-mono-ui tracking-wide rounded-lg inline-flex items-center justify-center gap-1.5 min-w-0 transition-all duration-75 ${
               targetIsDnd
                 ? 'bg-[#141414] border border-[#262626] text-[#666666] cursor-not-allowed'
-                : 'bg-white hover:bg-[#E5E5E5] active:scale-[0.98] text-black'
-            }`}
+                : 'bg-white hover:bg-[#E5E5E5] active:scale-[0.95] text-black'
+            } ${snipeAnim ? 'animate-snipe-press' : ''}`}
           >
+            {snipeAnim && (
+              <span className="absolute inset-0 rounded-lg bg-black/15 pointer-events-none animate-snipe-ripple" />
+            )}
             {isSent ? (
               <>
-                <Check className="w-4 h-4 shrink-0" strokeWidth={2.25} />
+                <Check className="w-4 h-4 shrink-0 animate-fav-pop" strokeWidth={2.25} />
                 <span>{t.sent}</span>
               </>
             ) : targetIsDnd ? (
@@ -406,26 +526,36 @@ function MainApp() {
   const [tab, setTab] = useState<Tab>('all');
   const [openCollectionId, setOpenCollectionId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [sortMode, setSortMode] = useState<SortMode>('newest');
+  const [activeTag, setActiveTag] = useState<string | null>(null);
   const [target, setTarget] = useState<SelectedTarget>({ kind: 'all' });
   const [usersExpanded, setUsersExpanded] = useState(false);
   const [targetSearch, setTargetSearch] = useState('');
 
   const [sentFlash, setSentFlash] = useState<Record<string, boolean>>({});
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; kind: 'default' | 'error' } | null>(null);
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [roomModalOpen, setRoomModalOpen] = useState(false);
   const [createCollectionOpen, setCreateCollectionOpen] = useState(false);
+  const [editingCollection, setEditingCollection] = useState<Collection | null>(null);
   const [assignMeme, setAssignMeme] = useState<Meme | null>(null);
   const [editMeme, setEditMeme] = useState<Meme | null>(null);
+  const [previewMemeId, setPreviewMemeId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab | undefined>(undefined);
   const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
-  const [appVersion, setAppVersion] = useState('1.1.1');
+  const [appVersion, setAppVersion] = useState('1.2.0');
   const [isDragging, setIsDragging] = useState(false);
   const dragCounterRef = useRef(0);
+  const [dndMenuOpen, setDndMenuOpen] = useState(false);
+  const dndMenuRef = useRef<HTMLDivElement | null>(null);
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const sortMenuRef = useRef<HTMLDivElement | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const lastRandomIdRef = useRef<string | null>(null);
 
   const [settings, setSettings] = useState<OverlaySettings>(() => loadOverlaySettings());
   const settingsRef = useRef(settings);
@@ -445,11 +575,14 @@ function MainApp() {
     saveLangSetting(next);
   }, []);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => {
-      setToast((curr) => (curr === msg ? null : curr));
-    }, 2400);
+  const showToast = useCallback((msg: string, kind: 'default' | 'error' = 'default') => {
+    setToast({ msg, kind });
+    window.setTimeout(
+      () => {
+        setToast((curr) => (curr?.msg === msg ? null : curr));
+      },
+      kind === 'error' ? 3500 : 2400
+    );
   }, []);
 
   const refreshMemes = useCallback(async () => {
@@ -661,21 +794,23 @@ function MainApp() {
     })();
   }, [user]);
 
-  // Sync DND, close-to-tray, hotkeys, click-to-close, and reset any stale overlay queue on reload
+  // Sync DND, close-to-tray, hotkeys, click-to-close, monitor, and reset any stale overlay queue on reload
   useEffect(() => {
     if (!isTauri()) return;
     let unlisten: (() => void) | null = null;
+    let unlistenTimed: (() => void) | null = null;
     resetDesktopOverlay().catch(() => {});
     syncDesktopDnd(settingsRef.current.dnd).catch(() => {});
     setDesktopCloseToTray(settingsRef.current.closeToTray).catch(() => {});
     setDesktopMaxQueue(settingsRef.current.maxQueue).catch(() => {});
     setDesktopClickToClose(settingsRef.current.clickToClose).catch(() => {});
+    setDesktopOverlayMonitor(settingsRef.current.monitorName ?? null).catch(() => {});
     setDesktopExcludedProcesses(settingsRef.current.excludedProcesses).catch(() => {});
     updateDesktopShortcuts(settingsRef.current.hotkeys).catch(() => {});
     import('@tauri-apps/api/event').then(async ({ listen }) => {
       unlisten = await listen<boolean>('snipe:dnd-changed', (ev) => {
         setSettings((prev) => {
-          const next = { ...prev, dnd: ev.payload };
+          const next = { ...prev, dnd: ev.payload, dndUntil: null };
           saveOverlaySettings(next);
           return next;
         });
@@ -684,11 +819,105 @@ function MainApp() {
           body: JSON.stringify({ dnd: ev.payload }),
         }).catch(() => {});
       });
+      unlistenTimed = await listen<number>('snipe:dnd-timed', (ev) => {
+        const minutes = Math.max(1, Number(ev.payload) || 15);
+        const until = Date.now() + minutes * 60_000;
+        setSettings((prev) => {
+          const next = { ...prev, dnd: true, dndUntil: until };
+          saveOverlaySettings(next);
+          return next;
+        });
+        setNowTick(Date.now());
+        apiFetch('/api/users/me/dnd', {
+          method: 'POST',
+          body: JSON.stringify({ dnd: true }),
+        }).catch(() => {});
+        const label =
+          minutes === 15 ? tRef.current.dnd15m : minutes === 60 ? tRef.current.dnd1h : tRef.current.dnd3h;
+        showToast(`${tRef.current.dndTimedToast} ${label}`);
+      });
     });
     return () => {
       unlisten?.();
+      unlistenTimed?.();
     };
-  }, []);
+  }, [showToast]);
+
+  // Close DND popover on outside click or Escape
+  useEffect(() => {
+    if (!dndMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (dndMenuRef.current && !dndMenuRef.current.contains(e.target as Node)) {
+        setDndMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDndMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [dndMenuOpen]);
+
+  // Close sort dropdown on outside click or Escape
+  useEffect(() => {
+    if (!sortMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (sortMenuRef.current && !sortMenuRef.current.contains(e.target as Node)) {
+        setSortMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSortMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [sortMenuOpen]);
+
+  // Auto-disable timed DND and refresh countdown label
+  useEffect(() => {
+    if (!settings.dnd || !settings.dndUntil) return;
+    const remaining = settings.dndUntil - Date.now();
+    if (remaining <= 0) {
+      setSettings((prev) => {
+        const next = { ...prev, dnd: false, dndUntil: null };
+        saveOverlaySettings(next);
+        return next;
+      });
+      syncDesktopDnd(false).catch(() => {});
+      apiFetch('/api/users/me/dnd', {
+        method: 'POST',
+        body: JSON.stringify({ dnd: false }),
+      }).catch(() => {});
+      showToast(tRef.current.dndExpiredToast);
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      setSettings((prev) => {
+        const next = { ...prev, dnd: false, dndUntil: null };
+        saveOverlaySettings(next);
+        return next;
+      });
+      syncDesktopDnd(false).catch(() => {});
+      apiFetch('/api/users/me/dnd', {
+        method: 'POST',
+        body: JSON.stringify({ dnd: false }),
+      }).catch(() => {});
+      showToast(tRef.current.dndExpiredToast);
+    }, remaining);
+    const interval = window.setInterval(() => setNowTick(Date.now()), 15_000);
+    return () => {
+      window.clearTimeout(timeout);
+      window.clearInterval(interval);
+    };
+  }, [settings.dnd, settings.dndUntil, showToast]);
 
   useEffect(() => {
     if (isTauri()) {
@@ -701,7 +930,7 @@ function MainApp() {
     if (!authReady) return;
     let cancelled = false;
     (async () => {
-      const ver = isTauri() ? await getDesktopVersion().catch(() => '1.1.1') : '1.1.1';
+      const ver = isTauri() ? await getDesktopVersion().catch(() => '1.2.0') : '1.2.0';
       if (cancelled) return;
       setAppVersion(ver);
       const lastSeen = getLastSeenVersion();
@@ -864,13 +1093,20 @@ function MainApp() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [user, handleManualRefresh]);
 
+  const previewMeme = useMemo(() => {
+    if (!previewMemeId) return null;
+    return memes.find((m) => m.id === previewMemeId) ?? null;
+  }, [previewMemeId, memes]);
+
   // Lock background page scroll whenever any modal is open
   const anyModalOpen =
     uploadOpen ||
     roomModalOpen ||
     createCollectionOpen ||
+    Boolean(editingCollection) ||
     Boolean(assignMeme) ||
     Boolean(editMeme) ||
+    Boolean(previewMeme) ||
     settingsOpen ||
     whatsNewOpen;
   useEffect(() => {
@@ -911,9 +1147,12 @@ function MainApp() {
       dragCounterRef.current = 0;
       setIsDragging(false);
       const f = e.dataTransfer?.files?.[0];
-      if (f && /^(image|video|audio)\//.test(f.type)) {
+      if (!f) return;
+      if (isSupportedMediaFile(f)) {
         setUploadFile(f);
         setUploadOpen(true);
+      } else {
+        showToast(tRef.current.unsupportedFormat, 'error');
       }
     };
 
@@ -940,12 +1179,15 @@ function MainApp() {
       for (const item of items) {
         if (item.kind === 'file') {
           const f = item.getAsFile();
-          if (f && /^(image|video|audio)\//.test(f.type)) {
+          if (!f) continue;
+          if (isSupportedMediaFile(f)) {
             setUploadFile(f);
             setUploadOpen(true);
-            e.preventDefault();
-            return;
+          } else {
+            showToast(tRef.current.unsupportedFormat, 'error');
           }
+          e.preventDefault();
+          return;
         }
       }
     };
@@ -953,21 +1195,60 @@ function MainApp() {
     return () => window.removeEventListener('paste', onPaste);
   }, [user]);
 
+  const popularTags = useMemo(() => {
+    const counts = new Map<string, { label: string; count: number }>();
+    for (const m of memes) {
+      if (!m.tags) continue;
+      for (const raw of m.tags.split(',')) {
+        const clean = raw.trim();
+        if (!clean) continue;
+        const key = clean.toLowerCase();
+        const prev = counts.get(key);
+        if (prev) prev.count += 1;
+        else counts.set(key, { label: clean, count: 1 });
+      }
+    }
+    return Array.from(counts.values())
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+      .slice(0, 10)
+      .map((x) => x.label);
+  }, [memes]);
+
   const filteredMemes = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return memes.filter((m) => {
+    const tagLower = activeTag?.toLowerCase() ?? null;
+    const list = memes.filter((m) => {
       const isGif = m.ext.toLowerCase() === 'gif' || m.mime_type === 'image/gif';
       if (tab === 'favorites' && !m.is_favorite) return false;
       if (tab === 'gif' && !isGif) return false;
       if (tab === 'image' && (m.media_kind !== 'image' || isGif)) return false;
       if ((tab === 'video' || tab === 'audio') && m.media_kind !== tab) return false;
+      if (tagLower) {
+        const tags = (m.tags || '')
+          .split(',')
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean);
+        if (!tags.includes(tagLower)) return false;
+      }
       if (q) {
         const hay = `${m.title} ${m.tags} ${m.uploader_name}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [memes, tab, search]);
+    if (sortMode === 'popular') {
+      return [...list].sort(
+        (a, b) => (b.delivery_count ?? 0) - (a.delivery_count ?? 0) || b.created_at.localeCompare(a.created_at)
+      );
+    }
+    if (sortMode === 'largest') {
+      return [...list].sort((a, b) => b.size_bytes - a.size_bytes);
+    }
+    if (sortMode === 'az') {
+      return [...list].sort((a, b) => a.title.localeCompare(b.title));
+    }
+    return list;
+  }, [memes, tab, search, activeTag, sortMode]);
 
   const openCollection = useMemo(
     () => collections.find((c) => c.id === openCollectionId) || null,
@@ -979,6 +1260,12 @@ function MainApp() {
     const set = new Set(openCollection.meme_ids);
     return memes.filter((m) => set.has(m.id));
   }, [openCollection, memes]);
+
+  const previewList = openCollection ? openCollectionMemes : filteredMemes;
+  const previewIndex = useMemo(
+    () => (previewMemeId ? previewList.findIndex((m) => m.id === previewMemeId) : -1),
+    [previewMemeId, previewList]
+  );
 
   const editableCollections = useMemo(
     () => collections.filter((c) => c.created_by === user?.id || user?.is_admin),
@@ -1025,7 +1312,31 @@ function MainApp() {
   const targetLabel = target.kind === 'all' ? t.all : target.name;
   const targetIsDnd = target.kind === 'user' && target.id !== user?.id && dndIds.has(target.id);
 
-  async function handleSnipe(meme: Meme) {
+  function handleTagClick(tag: string) {
+    setActiveTag((prev) => (prev?.toLowerCase() === tag.toLowerCase() ? null : tag));
+    if (tab === 'collections' || tab === 'feed' || tab === 'stats') {
+      setTab('all');
+      setOpenCollectionId(null);
+    }
+  }
+
+  function handleRandomSnipe(pool: Meme[]) {
+    if (pool.length === 0) return;
+    if (targetIsDnd) {
+      showToast(`${targetLabel} ${t.userInDnd}`);
+      return;
+    }
+    let candidates = pool;
+    if (pool.length > 1 && lastRandomIdRef.current) {
+      const filtered = pool.filter((m) => m.id !== lastRandomIdRef.current);
+      if (filtered.length > 0) candidates = filtered;
+    }
+    const picked = candidates[Math.floor(Math.random() * candidates.length)];
+    lastRandomIdRef.current = picked.id;
+    void handleSnipe(picked, true);
+  }
+
+  async function handleSnipe(meme: Meme, isRandom = false) {
     if (targetIsDnd) {
       showToast(`${targetLabel} ${t.userInDnd}`);
       return;
@@ -1045,14 +1356,20 @@ function MainApp() {
         }
       );
       setDeliveries((prev) => [res.delivery, ...prev].slice(0, 50));
+      setMemes((prev) =>
+        prev.map((m) =>
+          m.id === meme.id ? { ...m, delivery_count: (m.delivery_count ?? 0) + 1 } : m
+        )
+      );
       setSentFlash((prev) => ({ ...prev, [meme.id]: true }));
       window.setTimeout(() => {
         setSentFlash((prev) => ({ ...prev, [meme.id]: false }));
       }, 900);
+      const prefix = isRandom ? `${t.randomSniped}: ${meme.title} — ` : '';
       showToast(
         res.delivered_to_online_count > 0
-          ? `${t.deliveredOnline} ${targetLabel} (${res.delivered_to_online_count} ${t.online})`
-          : `${t.queuedOffline} ${targetLabel} (${t.offline})`
+          ? `${prefix}${t.deliveredOnline} ${targetLabel} (${res.delivered_to_online_count} ${t.online})`
+          : `${prefix}${t.queuedOffline} ${targetLabel} (${t.offline})`
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Error');
@@ -1341,17 +1658,41 @@ function MainApp() {
     showToast(tRef.current.allSessionsRevoked);
   }
 
-  function handleToggleDnd() {
-    const enabled = !settings.dnd;
-    const next = { ...settings, dnd: enabled };
+  function applyDnd(enabled: boolean, durationMin?: number | null) {
+    const dndUntil =
+      enabled && typeof durationMin === 'number' && durationMin > 0
+        ? Date.now() + durationMin * 60_000
+        : null;
+    const next = { ...settings, dnd: enabled, dndUntil };
     setSettings(next);
     saveOverlaySettings(next);
+    setNowTick(Date.now());
+    setDndMenuOpen(false);
     syncDesktopDnd(enabled).catch(() => {});
     apiFetch('/api/users/me/dnd', {
       method: 'POST',
       body: JSON.stringify({ dnd: enabled }),
     }).catch(() => {});
-    showToast(enabled ? t.dndEnabledToast : t.dndDisabledToast);
+    if (!enabled) {
+      showToast(t.dndDisabledToast);
+    } else if (durationMin) {
+      const label =
+        durationMin === 15 ? t.dnd15m : durationMin === 60 ? t.dnd1h : t.dnd3h;
+      showToast(`${t.dndTimedToast} ${label}`);
+    } else {
+      showToast(t.dndEnabledToast);
+    }
+  }
+
+  function formatDndRemaining(): string | null {
+    if (!settings.dnd || !settings.dndUntil) return null;
+    const diffMin = Math.max(1, Math.ceil((settings.dndUntil - nowTick) / 60_000));
+    if (diffMin >= 60) {
+      const h = Math.floor(diffMin / 60);
+      const m = diffMin % 60;
+      return m > 0 ? `${h}${resolvedLang === 'ru' ? 'ч' : 'h'} ${m}${resolvedLang === 'ru' ? 'м' : 'm'}` : `${h}${resolvedLang === 'ru' ? 'ч' : 'h'}`;
+    }
+    return `${diffMin}${resolvedLang === 'ru' ? 'м' : 'm'}`;
   }
 
   function handleReplay(d: Delivery) {
@@ -1439,9 +1780,16 @@ function MainApp() {
       />
 
       {isDragging && (
-        <div className="fixed inset-0 z-40 bg-black/90 border-2 border-dashed border-white m-5 rounded-xl flex flex-col items-center justify-center gap-3 pointer-events-none">
+        <div
+          className={`fixed left-5 right-5 bottom-5 z-40 bg-black/90 border-2 border-dashed border-white rounded-xl flex flex-col items-center justify-center gap-2.5 pointer-events-none ${
+            desktop ? 'top-[124px]' : 'top-20'
+          }`}
+        >
           <Upload className="w-10 h-10 text-white" strokeWidth={2.2} />
           <span className="text-[16px] font-medium text-white">{t.dropMedia}</span>
+          <span className="text-[11px] font-mono-ui uppercase tracking-wider text-[#888888]">
+            PNG · JPG · WebP · GIF · MP4 · WebM · MP3 · OGG
+          </span>
         </div>
       )}
 
@@ -1589,23 +1937,82 @@ function MainApp() {
                 <span className="hidden md:inline">{t.skip}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={handleToggleDnd}
-                title={`${t.hkToggleDnd} (${settings.hotkeys.toggleDnd})`}
-                className={`h-10 px-3.5 rounded-lg border text-[12px] font-mono-ui inline-flex items-center gap-2 transition-all duration-75 ${
-                  settings.dnd
-                    ? 'bg-white text-black border-white font-semibold'
-                    : 'border-[#262626] text-[#AAAAAA] hover:text-white hover:border-[#4A4A4A]'
-                }`}
-              >
-                {settings.dnd ? (
-                  <BellOff className="w-4 h-4" strokeWidth={2} />
-                ) : (
-                  <Bell className="w-4 h-4" strokeWidth={2.2} />
+              <div className="relative" ref={dndMenuRef}>
+                <div className="inline-flex items-stretch">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (settings.dnd) {
+                        applyDnd(false);
+                      } else {
+                        setDndMenuOpen((o) => !o);
+                      }
+                    }}
+                    title={`${t.hkToggleDnd} (${settings.hotkeys.toggleDnd})`}
+                    className={`h-10 px-3.5 rounded-l-lg border text-[12px] font-mono-ui inline-flex items-center gap-2 transition-all duration-75 ${
+                      settings.dnd
+                        ? 'bg-white text-black border-white font-semibold'
+                        : 'border-[#262626] text-[#AAAAAA] hover:text-white hover:border-[#4A4A4A]'
+                    }`}
+                  >
+                    {settings.dnd ? (
+                      <BellOff className="w-4 h-4" strokeWidth={2} />
+                    ) : (
+                      <Bell className="w-4 h-4" strokeWidth={2.2} />
+                    )}
+                    <span className="hidden sm:inline">
+                      {settings.dnd
+                        ? formatDndRemaining()
+                          ? `DND · ${formatDndRemaining()}`
+                          : t.dndOn
+                        : t.doNotDisturb}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDndMenuOpen((o) => !o)}
+                    aria-label={t.dndForTitle}
+                    className={`h-10 px-2 rounded-r-lg border border-l-0 inline-flex items-center justify-center transition-all duration-75 ${
+                      settings.dnd
+                        ? 'bg-white text-black border-white hover:bg-[#E5E5E5]'
+                        : 'border-[#262626] text-[#888888] hover:text-white hover:border-[#4A4A4A]'
+                    }`}
+                  >
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                        dndMenuOpen ? 'rotate-180' : ''
+                      }`}
+                      strokeWidth={2.2}
+                    />
+                  </button>
+                </div>
+
+                {dndMenuOpen && (
+                  <div className="absolute right-0 top-12 z-40 w-48 bg-[#0A0A0A] border border-[#2A2A2A] rounded-xl p-1.5 shadow-2xl space-y-0.5">
+                    <div className="px-2.5 py-1.5 text-[10px] font-mono-ui uppercase tracking-wider text-[#666666]">
+                      {t.dndForTitle}
+                    </div>
+                    {(
+                      [
+                        [15, t.dnd15m],
+                        [60, t.dnd1h],
+                        [180, t.dnd3h],
+                        [null, t.dndUntilOff],
+                      ] as [number | null, string][]
+                    ).map(([mins, label]) => (
+                      <button
+                        key={String(mins)}
+                        type="button"
+                        onClick={() => applyDnd(true, mins)}
+                        className="w-full h-8 px-2.5 rounded-lg text-left text-[12px] text-[#DDDDDD] hover:text-white hover:bg-[#161616] flex items-center gap-2 transition-colors duration-75"
+                      >
+                        <Clock className="w-3.5 h-3.5 text-[#777777]" strokeWidth={2.2} />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
                 )}
-                <span className="hidden sm:inline">{settings.dnd ? t.dndOn : t.doNotDisturb}</span>
-              </button>
+              </div>
             </>
           )}
 
@@ -1885,93 +2292,238 @@ function MainApp() {
           </div>
         </section>
 
-        {/* Controls row: Tabs + Search */}
-        <section className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0">
-            {(
-              [
-                ['all', t.tabAll],
-                ['favorites', t.tabFavorites],
-                ['video', t.tabVideo],
-                ['gif', t.tabGif],
-                ['image', t.tabImage],
-                ['audio', t.tabAudio],
-                ['collections', t.tabCollections],
-                ['feed', t.tabFeed],
-                ['stats', t.tabStats],
-              ] as [Tab, string][]
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => {
-                  setTab(key);
-                  if (key !== 'collections') setOpenCollectionId(null);
-                }}
-                className={`h-9 px-3.5 text-[13px] rounded-lg border shrink-0 inline-flex items-center gap-1.5 transition-all duration-75 ${
-                  tab === key
-                    ? 'bg-[#141414] border-[#4A4A4A] text-white font-medium'
-                    : 'border-transparent text-[#888888] hover:text-white'
-                }`}
-              >
-                {key === 'favorites' && (
-                  <Star
-                    className="w-3.5 h-3.5"
-                    strokeWidth={2.2}
-                    fill={tab === 'favorites' ? 'currentColor' : 'none'}
-                  />
-                )}
-                {key === 'stats' && <BarChart3 className="w-3.5 h-3.5" strokeWidth={2.2} />}
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
+        {/* Controls: Row 1 (Navigation tabs) + Row 2 (Search, Sort, Random, Tags) */}
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#1A1A1A]">
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  ['all', t.tabAll],
+                  ['favorites', t.tabFavorites],
+                  ['video', t.tabVideo],
+                  ['gif', t.tabGif],
+                  ['image', t.tabImage],
+                  ['audio', t.tabAudio],
+                ] as [Tab, string][]
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    setTab(key);
+                    setOpenCollectionId(null);
+                  }}
+                  className={`h-9 px-3 text-[13px] rounded-lg border shrink-0 inline-flex items-center gap-1.5 transition-all duration-75 ${
+                    tab === key
+                      ? 'bg-[#141414] border-[#4A4A4A] text-white font-medium'
+                      : 'border-transparent text-[#888888] hover:text-white hover:bg-[#0D0D0D]'
+                  }`}
+                >
+                  {key === 'favorites' && (
+                    <Star
+                      className="w-3.5 h-3.5"
+                      strokeWidth={2.2}
+                      fill={tab === 'favorites' ? 'currentColor' : 'none'}
+                    />
+                  )}
+                  <span>{label}</span>
+                </button>
+              ))}
 
-          <div className="flex items-center gap-2">
-            {tab !== 'feed' && tab !== 'stats' && tab !== 'collections' && (
-              <div className="relative w-full md:w-64">
-                <Search
-                  className="w-4 h-4 text-[#666666] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              <span className="hidden sm:inline-block w-px h-5 bg-[#222222] mx-1.5 shrink-0" />
+
+              {(
+                [
+                  ['collections', t.tabCollections],
+                  ['feed', t.tabFeed],
+                  ['stats', t.tabStats],
+                ] as [Tab, string][]
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    setTab(key);
+                    if (key !== 'collections') setOpenCollectionId(null);
+                  }}
+                  className={`h-9 px-3 text-[13px] rounded-lg border shrink-0 inline-flex items-center gap-1.5 transition-all duration-75 ${
+                    tab === key
+                      ? 'bg-[#141414] border-[#4A4A4A] text-white font-medium'
+                      : 'border-transparent text-[#888888] hover:text-white hover:bg-[#0D0D0D]'
+                  }`}
+                >
+                  {key === 'stats' && <BarChart3 className="w-3.5 h-3.5" strokeWidth={2.2} />}
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {tab === 'collections' && !openCollection && (
+                <button
+                  type="button"
+                  onClick={() => setCreateCollectionOpen(true)}
+                  className="h-9 px-3.5 bg-white hover:bg-[#E5E5E5] text-black text-[13px] font-semibold rounded-lg inline-flex items-center gap-1.5 shrink-0 transition-all duration-75"
+                >
+                  <Plus className="w-4 h-4" strokeWidth={2.25} />
+                  <span>{t.newCollection}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void handleManualRefresh()}
+                disabled={refreshing}
+                title={t.refresh}
+                aria-label={t.refresh}
+                className="h-9 w-9 rounded-lg border border-[#262626] hover:border-[#4A4A4A] text-[#AAAAAA] hover:text-white flex items-center justify-center shrink-0 transition-all duration-75"
+              >
+                <RefreshCw
+                  className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`}
                   strokeWidth={2.2}
                 />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={t.searchPlaceholder}
-                  className="w-full h-10 pl-10 pr-4 bg-[#0A0A0A] border border-[#222222] focus:border-[#555555] rounded-lg text-[13px] text-white outline-none transition-colors duration-75"
-                />
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => void handleManualRefresh()}
-              disabled={refreshing}
-              title={t.refresh}
-              aria-label={t.refresh}
-              className="h-10 w-10 rounded-lg border border-[#262626] hover:border-[#4A4A4A] text-[#AAAAAA] hover:text-white flex items-center justify-center shrink-0 transition-all duration-75"
-            >
-              <RefreshCw
-                className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`}
-                strokeWidth={2.2}
-              />
-            </button>
-
-            {tab === 'collections' && !openCollection && (
-              <button
-                type="button"
-                onClick={() => setCreateCollectionOpen(true)}
-                className="h-10 px-4 bg-white hover:bg-[#E5E5E5] text-black text-[13px] font-semibold rounded-lg inline-flex items-center gap-1.5 shrink-0"
-              >
-                <Plus className="w-4 h-4" strokeWidth={2.25} />
-                <span>{t.newCollection}</span>
               </button>
-            )}
+            </div>
           </div>
+
+          {tab !== 'feed' && tab !== 'stats' && tab !== 'collections' && (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search
+                    className="w-4 h-4 text-[#666666] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    strokeWidth={2.2}
+                  />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder={t.searchPlaceholder}
+                    className="w-full h-10 pl-10 pr-9 bg-[#0A0A0A] border border-[#222222] focus:border-[#555555] rounded-lg text-[13px] text-white outline-none transition-colors duration-75"
+                  />
+                  {search && (
+                    <button
+                      type="button"
+                      onClick={() => setSearch('')}
+                      aria-label={t.close}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#666666] hover:text-white transition-colors duration-75"
+                    >
+                      <X className="w-3.5 h-3.5" strokeWidth={2.2} />
+                    </button>
+                  )}
+                </div>
+
+                <div className="relative shrink-0" ref={sortMenuRef}>
+                  <button
+                    type="button"
+                    onClick={() => setSortMenuOpen((o) => !o)}
+                    className="h-10 px-3.5 bg-[#0A0A0A] border border-[#222222] hover:border-[#4A4A4A] rounded-lg text-[12px] font-mono-ui text-[#DDDDDD] hover:text-white inline-flex items-center gap-2 transition-all duration-75"
+                  >
+                    <ArrowUpDown className="w-3.5 h-3.5 text-[#888888]" strokeWidth={2.2} />
+                    <span>
+                      {sortMode === 'newest'
+                        ? t.sortNewest
+                        : sortMode === 'popular'
+                        ? t.sortPopular
+                        : sortMode === 'largest'
+                        ? t.sortLargest
+                        : t.sortAz}
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 text-[#666666] transition-transform duration-150 ${
+                        sortMenuOpen ? 'rotate-180' : ''
+                      }`}
+                      strokeWidth={2.2}
+                    />
+                  </button>
+
+                  {sortMenuOpen && (
+                    <div className="absolute right-0 top-12 z-40 w-44 bg-[#0A0A0A] border border-[#2A2A2A] rounded-xl p-1.5 shadow-2xl space-y-0.5">
+                      {(
+                        [
+                          ['newest', t.sortNewest],
+                          ['popular', t.sortPopular],
+                          ['largest', t.sortLargest],
+                          ['az', t.sortAz],
+                        ] as [SortMode, string][]
+                      ).map(([mode, label]) => {
+                        const active = sortMode === mode;
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => {
+                              setSortMode(mode);
+                              setSortMenuOpen(false);
+                            }}
+                            className={`w-full h-8 px-2.5 rounded-lg text-left text-[12px] font-mono-ui flex items-center justify-between gap-2 transition-colors duration-75 ${
+                              active
+                                ? 'bg-[#161616] text-white font-semibold'
+                                : 'text-[#AAAAAA] hover:text-white hover:bg-[#141414]'
+                            }`}
+                          >
+                            <span>{label}</span>
+                            {active && <Check className="w-3.5 h-3.5 text-white shrink-0" strokeWidth={2.5} />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleRandomSnipe(filteredMemes)}
+                  disabled={filteredMemes.length === 0 || targetIsDnd}
+                  title={t.randomMeme}
+                  aria-label={t.randomMeme}
+                  className="h-10 px-3.5 rounded-lg border border-[#262626] hover:border-[#4A4A4A] bg-[#0A0A0A] disabled:opacity-40 disabled:cursor-not-allowed text-[12px] font-mono-ui text-[#DDDDDD] hover:text-white inline-flex items-center gap-2 shrink-0 transition-all duration-75"
+                >
+                  <Dices className="w-4 h-4" strokeWidth={2.2} />
+                  <span className="hidden sm:inline">{t.randomSniped}</span>
+                </button>
+              </div>
+
+              {popularTags.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {popularTags.map((tag) => {
+                    const active = activeTag?.toLowerCase() === tag.toLowerCase();
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => handleTagClick(tag)}
+                        className={`h-7 px-2.5 rounded-md text-[11px] font-mono-ui border transition-all duration-75 ${
+                          active
+                            ? 'bg-white text-black border-white font-semibold'
+                            : 'bg-[#0A0A0A] text-[#888888] border-[#222222] hover:border-[#4A4A4A] hover:text-white'
+                        }`}
+                      >
+                        #{tag}
+                      </button>
+                    );
+                  })}
+                  {activeTag &&
+                    !popularTags.some((t0) => t0.toLowerCase() === activeTag.toLowerCase()) && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTag(null)}
+                        title={t.clearTagFilter}
+                        aria-label={t.clearTagFilter}
+                        className="h-7 px-2.5 rounded-md text-[11px] font-mono-ui border border-white bg-white text-black font-semibold inline-flex items-center gap-1"
+                      >
+                        <span>#{activeTag}</span>
+                        <X className="w-3 h-3" strokeWidth={2.5} />
+                      </button>
+                    )}
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         {/* Main View */}
+        <div key={`${tab}:${openCollectionId ?? ''}`} className="animate-tab-enter">
         {tab === 'collections' ? (
           openCollection ? (
             <section className="space-y-5">
@@ -2007,32 +2559,54 @@ function MainApp() {
                   </div>
                 </div>
 
-                {(openCollection.created_by === user.id || user.is_admin) && (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleCollectionPrivacy(openCollection)}
-                      className="h-9 px-3 rounded-lg border border-[#262626] hover:border-[#4A4A4A] text-[12px] text-[#CCCCCC] hover:text-white inline-flex items-center gap-1.5"
-                    >
-                      {openCollection.is_public ? (
-                        <Lock className="w-3.5 h-3.5" strokeWidth={2.2} />
-                      ) : (
-                        <Globe className="w-3.5 h-3.5" strokeWidth={2.2} />
-                      )}
-                      <span>
-                        {openCollection.is_public ? t.privateCollection : t.publicCollection}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteCollection(openCollection)}
-                      className="h-9 w-9 rounded-lg border border-[#262626] hover:border-[#3B1515] text-[#777777] hover:text-[#FF5F5F] flex items-center justify-center"
-                      aria-label={t.delete}
-                    >
-                      <Trash2 className="w-4 h-4" strokeWidth={2.2} />
-                    </button>
-                  </div>
-                )}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleRandomSnipe(openCollectionMemes)}
+                    disabled={openCollectionMemes.length === 0 || targetIsDnd}
+                    title={t.randomMeme}
+                    aria-label={t.randomMeme}
+                    className="h-9 px-3 rounded-lg border border-[#262626] hover:border-[#4A4A4A] disabled:opacity-40 disabled:cursor-not-allowed text-[12px] text-[#CCCCCC] hover:text-white inline-flex items-center gap-1.5"
+                  >
+                    <Dices className="w-3.5 h-3.5" strokeWidth={2.2} />
+                    <span>{t.randomSniped}</span>
+                  </button>
+                  {(openCollection.created_by === user.id || user.is_admin) && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setEditingCollection(openCollection)}
+                        className="h-9 w-9 rounded-lg border border-[#262626] hover:border-[#4A4A4A] text-[#CCCCCC] hover:text-white flex items-center justify-center"
+                        aria-label={t.editCollection}
+                        title={t.editCollection}
+                      >
+                        <Pencil className="w-3.5 h-3.5" strokeWidth={2.2} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleCollectionPrivacy(openCollection)}
+                        className="h-9 px-3 rounded-lg border border-[#262626] hover:border-[#4A4A4A] text-[12px] text-[#CCCCCC] hover:text-white inline-flex items-center gap-1.5"
+                      >
+                        {openCollection.is_public ? (
+                          <Lock className="w-3.5 h-3.5" strokeWidth={2.2} />
+                        ) : (
+                          <Globe className="w-3.5 h-3.5" strokeWidth={2.2} />
+                        )}
+                        <span>
+                          {openCollection.is_public ? t.privateCollection : t.publicCollection}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCollection(openCollection)}
+                        className="h-9 w-9 rounded-lg border border-[#262626] hover:border-[#3B1515] text-[#777777] hover:text-[#FF5F5F] flex items-center justify-center"
+                        aria-label={t.delete}
+                      >
+                        <Trash2 className="w-4 h-4" strokeWidth={2.2} />
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
 
               {openCollectionMemes.length === 0 ? (
@@ -2058,7 +2632,9 @@ function MainApp() {
                       onFav={() => handleToggleFavorite(meme)}
                       onDelete={() => handleDeleteMeme(meme)}
                       onEdit={() => setEditMeme(meme)}
+                      onPreview={() => setPreviewMemeId(meme.id)}
                       onAssignCollection={() => setAssignMeme(meme)}
+                      onTagClick={handleTagClick}
                       onRemoveFromCollection={
                         openCollection.created_by === user.id || user.is_admin
                           ? () => handleRemoveMemeFromCollection(openCollection.id, meme.id)
@@ -2095,22 +2671,7 @@ function MainApp() {
                     onClick={() => setOpenCollectionId(col.id)}
                     className="bg-[#0A0A0A] border border-[#222222] hover:border-[#4A4A4A] rounded-xl overflow-hidden cursor-pointer flex flex-col transition-colors duration-75"
                   >
-                    <div className="aspect-video bg-black grid grid-cols-2 grid-rows-2 gap-[1px] overflow-hidden">
-                      {[0, 1, 2, 3].map((i) => {
-                        const url = col.preview_urls[i];
-                        return url ? (
-                          <img
-                            key={i}
-                            src={resolveMediaUrl(url)}
-                            alt=""
-                            loading="lazy"
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <div key={i} className="bg-[#0C0C0C]" />
-                        );
-                      })}
-                    </div>
+                    <CollectionCover urls={col.preview_urls} />
 
                     <div className="p-4 flex items-start justify-between gap-3">
                       <div className="min-w-0">
@@ -2129,17 +2690,31 @@ function MainApp() {
                         </div>
                       </div>
                       {canManage && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeleteCollection(col);
-                          }}
-                          className="h-8 w-8 rounded-lg border border-[#262626] hover:border-[#3B1515] text-[#666666] hover:text-[#FF5F5F] flex items-center justify-center shrink-0"
-                          aria-label={t.delete}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" strokeWidth={2.2} />
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditingCollection(col);
+                            }}
+                            className="h-8 w-8 rounded-lg border border-[#262626] hover:border-[#4A4A4A] text-[#666666] hover:text-white flex items-center justify-center"
+                            aria-label={t.editCollection}
+                            title={t.editCollection}
+                          >
+                            <Pencil className="w-3.5 h-3.5" strokeWidth={2.2} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteCollection(col);
+                            }}
+                            className="h-8 w-8 rounded-lg border border-[#262626] hover:border-[#3B1515] text-[#666666] hover:text-[#FF5F5F] flex items-center justify-center"
+                            aria-label={t.delete}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" strokeWidth={2.2} />
+                          </button>
+                        </div>
                       )}
                     </div>
                   </article>
@@ -2177,6 +2752,40 @@ function MainApp() {
                 <div className="text-[32px] font-semibold text-white mt-1.5 font-mono-ui">
                   {stats ? formatBytes(stats.total_bytes) : '—'}
                 </div>
+                {stats?.max_total_storage_bytes ? (
+                  <div className="mt-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-mono-ui text-[#777777]">
+                      <span>
+                        {t.storageOfLimit} {formatBytes(stats.max_total_storage_bytes)}
+                      </span>
+                      <span>
+                        {Math.min(
+                          100,
+                          (stats.total_bytes / Math.max(1, stats.max_total_storage_bytes)) * 100
+                        ).toFixed(0)}
+                        %
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full bg-[#181818] rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${
+                          stats.total_bytes / Math.max(1, stats.max_total_storage_bytes) >= 0.9
+                            ? 'bg-[#FF5F5F]'
+                            : 'bg-white'
+                        }`}
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.max(
+                              stats.total_bytes > 0 ? 1 : 0,
+                              (stats.total_bytes / Math.max(1, stats.max_total_storage_bytes)) * 100
+                            )
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ) : null}
               </div>
             </div>
 
@@ -2299,11 +2908,14 @@ function MainApp() {
                 onFav={() => handleToggleFavorite(meme)}
                 onDelete={() => handleDeleteMeme(meme)}
                 onEdit={() => setEditMeme(meme)}
+                onPreview={() => setPreviewMemeId(meme.id)}
                 onAssignCollection={() => setAssignMeme(meme)}
+                onTagClick={handleTagClick}
               />
             ))}
           </section>
         )}
+        </div>
       </main>
       </div>
 
@@ -2349,6 +2961,18 @@ function MainApp() {
         />
       )}
 
+      {editingCollection && (
+        <CollectionEditModal
+          t={t}
+          collection={editingCollection}
+          onClose={() => setEditingCollection(null)}
+          onUpdated={(updated) => {
+            setCollections((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+            showToast(t.updated);
+          }}
+        />
+      )}
+
       {assignMeme && (
         <CollectionAssignModal
           t={t}
@@ -2360,6 +2984,42 @@ function MainApp() {
             setCollections((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
           }}
           onRequestCreate={() => setCreateCollectionOpen(true)}
+        />
+      )}
+
+      {previewMeme && (
+        <MemePreviewModal
+          t={t}
+          meme={previewMeme}
+          user={user}
+          volume={settings.volume}
+          targetLabel={targetLabel}
+          targetIsDnd={targetIsDnd}
+          isSent={Boolean(sentFlash[previewMeme.id])}
+          hasPrev={previewIndex > 0}
+          hasNext={previewIndex >= 0 && previewIndex < previewList.length - 1}
+          onPrev={() => {
+            if (previewIndex > 0) setPreviewMemeId(previewList[previewIndex - 1].id);
+          }}
+          onNext={() => {
+            if (previewIndex >= 0 && previewIndex < previewList.length - 1) {
+              setPreviewMemeId(previewList[previewIndex + 1].id);
+            }
+          }}
+          onSnipe={() => handleSnipe(previewMeme)}
+          onFav={() => handleToggleFavorite(previewMeme)}
+          onAssignCollection={() => setAssignMeme(previewMeme)}
+          onEdit={() => setEditMeme(previewMeme)}
+          onDelete={() => {
+            const toDelete = previewMeme;
+            setPreviewMemeId(null);
+            void handleDeleteMeme(toDelete);
+          }}
+          onTagClick={(tag) => {
+            setPreviewMemeId(null);
+            handleTagClick(tag);
+          }}
+          onClose={() => setPreviewMemeId(null)}
         />
       )}
 
@@ -2431,8 +3091,14 @@ function MainApp() {
       )}
 
       {toast && (
-        <div className="fixed bottom-6 right-6 z-50 bg-[#0A0A0A] border border-[#3A3A3A] text-white text-[13px] font-mono-ui px-4 py-2.5 rounded-lg shadow-2xl">
-          {toast}
+        <div
+          className={`fixed bottom-6 right-6 z-[60] border text-[13px] font-mono-ui px-4 py-2.5 rounded-lg shadow-2xl max-w-md ${
+            toast.kind === 'error'
+              ? 'bg-[#1A0909] border-[#5A2020] text-[#FF8A8A]'
+              : 'bg-[#0A0A0A] border-[#3A3A3A] text-white'
+          }`}
+        >
+          {toast.msg}
         </div>
       )}
     </div>

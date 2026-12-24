@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Upload, X, FileAudio, Film, Image as ImageIcon, Link2 } from 'lucide-react';
+import { AudioLines, Upload, X, FileAudio, Film, Image as ImageIcon, Link2 } from 'lucide-react';
 import { VideoTrimmer, type TrimRange } from './VideoTrimmer';
-import { apiFetch, formatBytes } from '../lib/platform';
+import { apiFetch, formatBytes, isSupportedMediaFile } from '../lib/platform';
 import type { I18nDict } from '../lib/i18n';
 import type { Meme } from '../types';
 
@@ -22,6 +22,7 @@ export function UploadModal({ t, initialFile, onClose, onUploaded }: Props) {
   const [importUrlInput, setImportUrlInput] = useState('');
   const [title, setTitle] = useState('');
   const [tags, setTags] = useState('');
+  const [normalizeAudio, setNormalizeAudio] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
@@ -30,13 +31,19 @@ export function UploadModal({ t, initialFile, onClose, onUploaded }: Props) {
   useEffect(() => {
     if (initialFile) {
       setMode('file');
+      if (!isSupportedMediaFile(initialFile)) {
+        setFile(null);
+        setTrimRange(null);
+        setError(t.unsupportedFormat);
+        return;
+      }
       setFile(initialFile);
       setTrimRange(null);
       const stem = initialFile.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
       setTitle(stem.slice(0, 60));
       setError(null);
     }
-  }, [initialFile]);
+  }, [initialFile, t.unsupportedFormat]);
 
   useEffect(() => {
     if (!file) {
@@ -54,8 +61,9 @@ export function UploadModal({ t, initialFile, onClose, onUploaded }: Props) {
 
   function acceptFile(f: File | null | undefined) {
     if (!f) return;
-    if (!/^(image|video|audio)\//.test(f.type)) {
-      setError('Unsupported media type');
+    if (!isSupportedMediaFile(f)) {
+      setError(t.unsupportedFormat);
+      if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
     setFile(f);
@@ -85,6 +93,7 @@ export function UploadModal({ t, initialFile, onClose, onUploaded }: Props) {
               url: targetUrl,
               title: title.trim() || undefined,
               tags: tags.trim(),
+              normalize_audio: normalizeAudio,
             }),
           }
         );
@@ -111,6 +120,9 @@ export function UploadModal({ t, initialFile, onClose, onUploaded }: Props) {
       if (trimRange) {
         form.append('trim_start', trimRange.start.toFixed(3));
         form.append('trim_end', trimRange.end.toFixed(3));
+      }
+      if (normalizeAudio && (isVideo || isAudio)) {
+        form.append('normalize_audio', '1');
       }
 
       const res = await apiFetch<{ meme: Meme; deduplicated: boolean }>('/api/memes', {
@@ -316,6 +328,35 @@ export function UploadModal({ t, initialFile, onClose, onUploaded }: Props) {
               className="w-full h-11 px-4 bg-black border border-[#262626] focus:border-[#666666] rounded-lg text-[14px] text-white font-mono-ui outline-none transition-colors duration-75"
             />
           </div>
+
+          {(mode === 'url' || isVideo || isAudio) && (
+            <button
+              type="button"
+              onClick={() => setNormalizeAudio((v) => !v)}
+              className="w-full flex items-center justify-between py-3 px-4 bg-black border border-[#222222] hover:border-[#444444] rounded-lg transition-colors duration-75 text-left gap-3"
+            >
+              <div className="min-w-0">
+                <div className="inline-flex items-center gap-2 text-[13px] text-[#EDEDED]">
+                  <AudioLines className="w-4 h-4 text-[#AAAAAA] shrink-0" strokeWidth={2.2} />
+                  <span>{t.normalizeAudio}</span>
+                </div>
+                <div className="text-[11px] text-[#666666] mt-0.5 pl-6">
+                  {t.normalizeAudioHint}
+                </div>
+              </div>
+              <span
+                className={`w-10 h-5 rounded-full p-0.5 transition-colors duration-75 flex items-center shrink-0 ${
+                  normalizeAudio ? 'bg-white justify-end' : 'bg-[#222222] justify-start'
+                }`}
+              >
+                <span
+                  className={`w-4 h-4 rounded-full ${
+                    normalizeAudio ? 'bg-black' : 'bg-[#888888]'
+                  }`}
+                />
+              </span>
+            </button>
+          )}
 
           {error && (
             <div className="text-[13px] text-[#FF5F5F] bg-[#1A0909] border border-[#3B1515] rounded-lg px-4 py-2.5">

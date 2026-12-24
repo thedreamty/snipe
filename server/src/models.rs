@@ -62,6 +62,7 @@ pub struct MemePublic {
     pub is_favorite: bool,
     pub media_url: String,
     pub thumb_url: Option<String>,
+    pub delivery_count: i64,
     pub created_at: String,
 }
 
@@ -79,6 +80,7 @@ pub struct MemeQueryRow {
     pub uploader_name: String,
     pub is_favorite: i64,
     pub has_thumb: i64,
+    pub delivery_count: i64,
     pub created_at: String,
 }
 
@@ -104,6 +106,7 @@ impl MemeQueryRow {
             is_favorite: self.is_favorite != 0,
             media_url,
             thumb_url,
+            delivery_count: self.delivery_count,
             created_at: self.created_at,
         }
     }
@@ -212,9 +215,24 @@ pub struct StatsResponse {
     pub total_memes: i64,
     pub total_deliveries: i64,
     pub total_bytes: i64,
+    pub max_total_storage_bytes: i64,
     pub top_snipers: Vec<LeaderEntry>,
     pub top_targets: Vec<LeaderEntry>,
     pub top_memes: Vec<TopMemeEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AdminUpdateSettingsRequest {
+    pub max_total_storage_mb: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AdminSettingsResponse {
+    pub max_total_storage_mb: i64,
+    pub max_total_storage_bytes: i64,
+    pub used_bytes: i64,
+    pub meme_count: i64,
+    pub max_upload_mb: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -338,4 +356,6 @@ pub struct ImportUrlRequest {
     pub url: String,
     pub title: Option<String>,
     pub tags: Option<String>,
+    #[serde(default)]
+    pub normalize_audio: bool,
 }

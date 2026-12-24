@@ -1,43 +1,33 @@
 <!-- en -->
-## SNIPE v1.1.1
+## SNIPE v1.2.0
+
+### What's New
+- **Meme Preview Modal & Custom Player** — Click any meme card or title to open a full uncropped preview with a custom monochrome video/audio player (play/pause, seek, loop, volume/mute, fullscreen, audio equalizer, and `Space` / `M` / `F` / `←` / `→` shortcuts) plus quick Snipe, Favorite, Collection, Edit, and Delete actions.
+- **Overlay Monitor Picker** — Choose which display receives incoming memes in **Settings → Overlay** (multi-monitor setups). Active overlays move immediately without stealing focus.
+- **Timed Do Not Disturb** — Turn on DND for **15 min**, **1 hour**, **3 hours**, or **Until turned off** from the header menu or system tray submenu, with a live countdown and automatic expiry.
+- **Sorting, Clickable Tags & Random Roulette** — Sort memes by **Newest**, **Popular**, **Largest**, or **A–Z**; filter with one click on popular `#tags` (also clickable on cards and preview); fire a random meme from the current view or collection.
+- **Adaptive Collection Covers & Editing** — Covers now adapt cleanly for 1, 2, 3, and 4+ memes. Owners and admins can edit collection name, description, and public/private visibility anytime.
+- **Admin Storage Limit** — Configure total vault disk quota live without restarting from **Settings → Admin → Storage**, with usage meter, presets (`512 MB` – `50 GB`), and live Stats progress bar.
+- **Audio Loudness Normalization** — Optional **Normalize loudness** toggle on upload and URL import levels video/audio volume with `ffmpeg` (`loudnorm`).
+- **UI & Polish** — Cleaner two-row tabs/search toolbar, custom monochrome sort dropdown, smooth tab transitions, tactile Snipe button press & ripple animation, clear unsupported-format alerts (drag-and-drop, `Ctrl+V`, file picker), and drag-and-drop overlay positioned cleanly below the header.
 
 ### Bug Fixes
-- **Reliable Auto-Updater (Installer & Portable)** — Installed builds now download and run the NSIS installer cleanly with `/UPDATE /P /R` instead of replacing `snipe.exe` directly; portable builds now wait for the exiting process PID and retry file replacement so an update never silently falls back to the old version.
-- **Single-Instance Guard** — Launching SNIPE while it is already running in the tray now restores and focuses the existing window instead of opening a duplicate instance.
-- **Autostart Path Sync** — Automatically updates the Windows autostart registry entry to the active executable path after upgrading or moving from portable to installer.
-- **Clean Self-Host Shutdown on Update** — Stops any running built-in local host before applying updates and removes leftover `snipe.exe.new` files on startup.
-
-### Highlights (from v1.1.0)
-- **Built-in Windows Self-Host** — Start your own private SNIPE server in one click right inside `snipe.exe` (works over LAN, Radmin VPN, and Tailscale, and serves the web UI over numeric IP too).
-- **Server Profiles** — Switch between different friends' servers in one click without signing out.
-- **No More Focus Stealing** — Incoming overlays never interrupt typing, mouse clicks, or fullscreen-borderless games.
-- **Live Overlay Controls** — Volume, opacity, scale, and screen corner now apply immediately while a meme is playing.
-- **Queue Limit** — Set how many memes can wait in the queue (or turn queuing off).
-- **EarTrumpet & Volume Mixer Icon** — SNIPE now shows its own name and icon in Windows audio controls.
-- **Accurate Online Status** — Friends appear online only when their desktop app is actually open.
-- **GIF Tab & Animated Favorites** — Dedicated GIF category, Favorites moved up front with a star icon and spring animation.
-- **Admin User Management** — Admins can grant/remove admin rights, sign out sessions, or remove accounts (`Settings → Users`). First account on a fresh server becomes Admin automatically.
-- **Update Alerts & Cleaner Settings** — New-version button right in the title bar, formatted release notes, bilingual **What's New** window, and neatly grouped Settings categories.
+- **Inactive Overlay Click-Through Fix** — Hidden overlays now strictly enforce `WS_EX_TRANSPARENT`, `HWND_NOTOPMOST`, and off-screen hiding so they never block mouse clicks on the desktop or inside games/apps.
 <!-- /en -->
 
 <!-- ru -->
-## SNIPE v1.1.1
+## SNIPE v1.2.0
+
+### Что нового
+- **Предпросмотр мемов со своим плеером** — клик по карточке или названию открывает полный просмотр со встроенным монохромным видео/аудиоплеером (пауза, перемотка, повтор, громкость/mute, полный экран, эквалайзер и клавиши `Space` / `M` / `F` / `←` / `→`), а также быстрыми кнопками отправки, избранного, коллекций, редактирования и удаления.
+- **Выбор монитора для оверлея** — в **Настройки → Оверлей** можно выбрать, на какой экран прилетают мемы (при 2+ мониторах). Активный оверлей переезжает мгновенно и без потери фокуса.
+- **Временный DND (таймер)** — «Не беспокоить» на **15 мин**, **1 час**, **3 часа** или **пока не выключу** из шапки и подменю в трее, с обратным отсчётом и автовыключением.
+- **Сортировка, кликабельные теги и «Случайный мем»** — сортировка (**Новые / Популярные / По размеру / А–Я**), быстрый фильтр кликом по `#тегам` и кнопка случайного мема в библиотеке и внутри коллекций.
+- **Адаптивные обложки и редактирование коллекций** — сетка обложек подстраивается под 1, 2, 3 и 4+ мема. Можно менять название, описание и приватность коллекции.
+- **Лимит общей памяти в админке** — настройка квоты диска на лету без рестарта в **Настройки → Админ → Память** с индикатором заполнения, пресетами (`512 МБ` – `50 ГБ`) и шкалой в **Статистике**.
+- **Автонормализация громкости** — опциональный тумблер **«Выровнять громкость»** при загрузке и импорте по ссылке (`ffmpeg loudnorm`).
+- **Улучшения интерфейса** — аккуратная двухстрочная панель вкладок и поиска, кастомный выпадающий список сортировки, плавные переходы между вкладками, анимация нажатия на кнопку снайпа, уведомления о неверном формате файла (drag-and-drop, `Ctrl+V`, выбор файла) и плашка drag-and-drop строго ниже хедера.
 
 ### Исправления
-- **Надёжное автообновление (установщик и portable)** — установленная версия теперь скачивает и тихо запускает NSIS-установщик с `/UPDATE /P /R` вместо перезаписи `snipe.exe`; portable ждёт реального завершения процесса по PID и повторяет замену файла, чтобы никогда не запускалась старая версия.
-- **Защита от повторного запуска** — если SNIPE уже работает в трее, повторный запуск просто разворачивает существующее окно вместо создания второй копии.
-- **Автосинхронизация пути автозапуска** — при старте запись автозапуска Windows автоматически обновляется на текущий путь к `snipe.exe`.
-- **Корректная остановка локального хоста при обновлении** — встроенный сервер останавливается перед установкой обновления, а оставшийся `snipe.exe.new` подчищается при запуске.
-
-### Главное в обновлении (из v1.1.0)
-- **Свой хост прямо на Windows** — запускайте личный сервер SNIPE одной кнопкой внутри `snipe.exe` (работает по локалке, Radmin VPN и Tailscale, плюс открывается по цифровому IP в браузере).
-- **Профили серверов** — переключайтесь между разными серверами друзей в один клик без выхода из аккаунта.
-- **Оверлей больше не сбивает ввод** — появление мема не перехватывает фокус, нажатия клавиш и работу мыши в играх и программах.
-- **Живая настройка оверлея** — громкость, прозрачность, масштаб и позиция меняются в реальном времени прямо во время показа мема.
-- **Лимит очереди** — можно задать максимальное количество мемов в очереди или отключить очередь полностью.
-- **Иконка SNIPE в EarTrumpet и микшере Windows** — вместо дефолтной иконки теперь отображается логотип и название SNIPE.
-- **Точный статус «В сети»** — друг считается онлайн только при открытом десктоп-приложении, а не вкладке браузера.
-- **Вкладка GIF и анимация избранного** — отдельная категория для гифок, «Избранное» вынесено ближе со звёздочкой и плавной анимацией.
-- **Управление пользователями для админов** — выдача/снятие админки, сброс сессий и удаление аккаунтов (**Настройки → Юзеры**). Первый зарегистрированный аккаунт на сервере автоматически становится админом.
-- **Уведомления об обновлениях и порядок в настройках** — плашка новой версии прямо в титул-баре, форматированный список изменений, окно **«Что нового»** (RU/EN) и логичные разделы настроек.
+- **Перехват кликов скрытым оверлеем** — неактивное окно оверлея теперь гарантированно получает `WS_EX_TRANSPARENT`, снимается с `TOPMOST` и уводится за экран, не мешая кликам в окнах и играх.
 <!-- /ru -->

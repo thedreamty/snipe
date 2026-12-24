@@ -42,25 +42,25 @@
 
 Никаких алгоритмов, подписок и чужих серверов — всё хранится только у вас.
 
-### Основные возможности (v1.1.0)
+### Основные возможности (v1.2.0)
 
+- **Предпросмотр мемов со своим плеером** — полный просмотр по клику с минималистичным видео/аудиоплеером (перемотка, повтор, громкость, полный экран, эквалайзер и клавиши `Space` / `M` / `F` / `←` / `→`).
 - **Свой хост прямо на Windows** — встроенный сервер внутри `snipe.exe` без аренды VPS. Автоматически определяет адреса для **LAN**, **Radmin VPN** и **Tailscale**, открывается и по цифровому IP в браузере.
 - **Профили серверов** — переключайтесь между разными серверами друзей в один клик без выхода и повторного входа.
-- **Прозрачный живой оверлей без потери фокуса** — не сбивает ввод с клавиатуры и мышь в играх и программах; отображает свой логотип и имя `SNIPE` в EarTrumpet и микшере Windows.
-- **Живые настройки и лимит очереди** — громкость, прозрачность, масштаб и позиция меняются прямо во время показа мема; можно задать максимальную длину очереди или отключить её полностью.
+- **Прозрачный живой оверлей и выбор монитора** — не сбивает ввод и не перехватывает клики в играх (даже когда скрыт), позволяет выбрать целевой монитор и отображает логотип `SNIPE` в EarTrumpet и микшере Windows.
+- **Живые настройки, лимит очереди и временный DND** — громкость, прозрачность, масштаб и позиция меняются прямо во время показа; можно задать лимит очереди и включать «Не беспокоить» по таймеру (**15 мин / 1 ч / 3 ч**) из шапки или трея.
 - **Точный статус «В сети»** — друг отображается онлайн только при открытом десктоп-приложении, а не вкладке браузера.
 - **Авто-DND (исключения процессов)** — оверлей автоматически молчит, пока запущены выбранные игры или программы.
-- **Категории, GIF и избранное** — отдельные вкладки **Избранное** (со звёздочкой и пружинной анимацией), Видео, **GIF**, Фото, Аудио, Коллекции, Лента и Статистика.
-- **Обрезка видео и импорт по ссылке** — drag-and-drop и вставка из буфера (`Ctrl+V`), встроенный триммер (`ffmpeg`), импорт Shorts/TikTok/Reels (`yt-dlp`).
-- **Сквады, приватность и умный список целей** — при большом количестве юзеров панель целей сортируется (онлайн → DND → офлайн), сворачивается в `+N ещё` и получает поиск.
-- **Админ-панель и первичный запуск** — первый зарегистрированный аккаунт на свежем сервере автоматически становится админом; в **Настройки → Юзеры** можно выдавать/снимать админку, сбрасывать сессии и удалять аккаунты.
-- **Умные обновления и языки** — кнопка новой версии прямо в титул-баре, форматированный список изменений, окно **«Что нового»** (RU/EN) и сгруппированные категории настроек.
+- **Сортировка, теги, случайный мем и умные коллекции** — сортировка (**Новые / Популярные / По размеру / А–Я**), кликабельные `#теги`, кнопка «Случайный» в базе и коллекциях, адаптивные обложки (1 / 2 / 3 / 4+) и редактирование коллекций.
+- **Обрезка видео, автонормализация звука и импорт по ссылке** — drag-and-drop (с уведомлением о неверном формате) и `Ctrl+V`, встроенный триммер и выравнивание громкости (`ffmpeg`), импорт Shorts/TikTok/Reels (`yt-dlp`).
+- **Админ-панель и лимит памяти** — первый зарегистрированный аккаунт становится админом; в **Настройки → Админ** можно управлять пользователями, инвайтами и менять **общий лимит памяти хранилища** на лету.
+- **Надёжные обновления и языки** — плашка новой версии в титул-баре, отдельное автообновление для установщика и portable, защита от повторного запуска, окно **«Что нового»** (RU/EN) и плавные анимации интерфейса.
 
 ### Установка (Windows)
 
 Скачайте актуальный релиз на странице **[GitHub Releases](https://github.com/thedreamty/snipe/releases/latest)**:
 
-- **Установщик (`SNIPE_1.1.1_x64-setup.exe`)** — обычная установка с ярлыком в меню «Пуск» и чистым удалением.
+- **Установщик (`SNIPE_1.2.0_x64-setup.exe`)** — обычная установка с ярлыком в меню «Пуск» и чистым удалением.
 - **Portable (`snipe.exe`)** — один автономный файл без установки (внутри уже встроен локальный сервер). Поддерживает автообновление прямо из **Настройки → Приложение → Обновления**.
 
 При первом запуске можно либо ввести адрес существующего сервера (например, `https://snipe.example.com` или `http://26.x.x.x:8090`), либо нажать **«Свой хост на этом ПК»** и запустить собственный сервер в один клик.
@@ -99,14 +99,12 @@ No algorithms, no public feeds, no subscriptions. Everything stays on your own m
 | :--- | :--- |
 | **Built-in Windows Self-Host** | Host a private SNIPE server directly from `snipe.exe` with one click — no VPS or terminal required. Detects **LAN**, **Radmin VPN**, and **Tailscale** addresses and serves the browser UI over numeric IP too. |
 | **Multi-Server Profiles** | Save and switch between different friends' servers in one click without signing out. |
-| **Non-Intrusive Live Overlay** | Uses `WS_EX_NOACTIVATE` + `SW_SHOWNOACTIVATE` so incoming memes never steal keyboard focus or mouse capture in games. Displays SNIPE's own icon & name in Windows Volume Mixer and **EarTrumpet**. |
-| **Real-Time Overlay Editor** | Adjust screen corner/center on a live 16:9 preview, plus scale (`50–150%`), opacity, max volume, image duration, cooldown, and **max queue limit** — volume, scale, opacity, and corner update immediately while playing. |
-| **Auto-DND Exclusions** | Automatically silence overlays while chosen games or apps are running (pick directly from open windows or add `.exe` names manually). |
-| **Accurate Online Status** | Friends appear online only when their desktop app is actually running, not just when a browser tab is open. |
-| **Dedicated Categories & GIF** | Quick tabs for **Favorites** (with star icon & spring animation), Video, **GIF**, Image, Audio, Collections, Feed, and Stats. |
-| **Video Trimmer & URL Import** | Drag-and-drop or `Ctrl+V` upload with built-in dual-handle video trimming (`ffmpeg`), plus direct link / Shorts / TikTok / Reels import (`yt-dlp`). |
-| **Squads, Privacy & Scaling** | Invite-only squads, per-friend receive toggles, and a scalable Target panel (auto-sorts Online → DND → Offline, collapses into `+N more` with search when you have many friends). |
-| **Admin Panel & First Setup** | The first account registered on a fresh server automatically becomes Admin. Grant/revoke admin rights, kick active sessions, or delete accounts from **Settings → Admin → Users**. |
+| **Meme Preview & Custom Player** | Click any meme card or title for full preview with a custom monochrome video/audio player (seek, loop, volume, fullscreen, equalizer, `Space`/`M`/`F`/`←`/`→` shortcuts). |
+| **Non-Intrusive Live Overlay & Monitor Picker** | Uses `WS_EX_NOACTIVATE` + `WS_EX_TRANSPARENT` when hidden so overlays never steal focus or block clicks. Pick your target monitor on multi-display setups, and see SNIPE's own icon & name in **EarTrumpet** and Windows Volume Mixer. |
+| **Real-Time Overlay Editor & Timed DND** | Adjust screen corner/center, scale (`50–150%`), opacity, max volume, image duration, cooldown, and **max queue limit** live while playing. Pause incoming memes for **15m / 1h / 3h / until off** from the header or system tray. |
+| **Sorting, Tags, Random & Smart Collections** | Sort by **Newest / Popular / Largest / A–Z**, filter by clickable `#tags`, fire random memes from any view or collection, and organize sets with adaptive **1 / 2 / 3 / 4+** collage covers and full editing. |
+| **Video Trimmer, Loudness Leveling & URL Import** | Drag-and-drop (with clear format warnings) or `Ctrl+V` upload with built-in trimming and optional `ffmpeg` loudness normalization (`loudnorm`), plus Shorts / TikTok / Reels import (`yt-dlp`). |
+| **Admin Panel & Live Storage Quota** | First account on a fresh server becomes Admin automatically. Manage users, invites, and **total vault storage limit** live without restarting (`Settings → Admin → Storage`). |
 | **Update Alerts & What's New** | Background release check shows a clickable update pill right in the title bar, renders formatted release notes, and displays a bilingual (**RU / EN**) **What's New** summary after updating. |
 | **Web / Mobile PWA** | Open your server URL in any browser to browse, upload, and snipe on the go — includes Android **Share → SNIPE** support (over HTTPS). |
 
@@ -144,7 +142,7 @@ No algorithms, no public feeds, no subscriptions. Everything stays on your own m
 
 Grab the latest build from **[GitHub Releases](https://github.com/thedreamty/snipe/releases/latest)**:
 
-- **Installer (`SNIPE_1.1.1_x64-setup.exe`)** — standard Windows installer with Start Menu shortcut and clean uninstall.
+- **Installer (`SNIPE_1.2.0_x64-setup.exe`)** — standard Windows installer with Start Menu shortcut and clean uninstall.
 - **Portable (`snipe.exe`)** — single standalone executable with no installation required and the full SNIPE server embedded inside. Supports one-click in-app self-updates (`Settings → App → Updates`).
 
 > [!NOTE]
@@ -246,7 +244,7 @@ npx @tauri-apps/cli@2 build --bundles nsis
 
 Outputs:
 - Portable (with embedded server): `desktop/src-tauri/target/release/snipe.exe`
-- Installer: `desktop/src-tauri/target/release/bundle/nsis/SNIPE_1.1.1_x64-setup.exe`
+- Installer: `desktop/src-tauri/target/release/bundle/nsis/SNIPE_1.2.0_x64-setup.exe`
 
 ---
 

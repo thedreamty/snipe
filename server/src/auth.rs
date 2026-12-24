@@ -1,4 +1,4 @@
-use std::{net::SocketAddr, time::Duration};
+use std::{net::SocketAddr, sync::atomic::Ordering, time::Duration};
 
 use argon2::{
     password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
@@ -18,8 +18,9 @@ use uuid::Uuid;
 use crate::{
     db::generate_invite_code,
     models::{
-        AdminUpdateUserRequest, BlockUserRequest, InviteRow, LoginRequest, RegisterRequest,
-        SetBlocksRequest, SetDndRequest, UserRow, WsEvent,
+        AdminSettingsResponse, AdminUpdateSettingsRequest, AdminUpdateUserRequest,
+        BlockUserRequest, InviteRow, LoginRequest, RegisterRequest, SetBlocksRequest,
+        SetDndRequest, UserRow, WsEvent,
     },
     security::{extract_client_ip, sanitize_text},
     AppState,
@@ -927,7 +928,6 @@ pub async fn list_blocks(State(state): State<AppState>, headers: HeaderMap) -> i
         Json(json!({ "blocked_user_ids": blocked_user_ids })),
     )
 }
-
 pub async fn set_blocks(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -973,7 +973,6 @@ pub async fn set_blocks(
         Json(json!({ "blocked_user_ids": blocked_user_ids })),
     )
 }
-
 pub async fn add_block(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1021,7 +1020,6 @@ pub async fn add_block(
         Json(json!({ "blocked_user_ids": blocked_user_ids })),
     )
 }
-
 pub async fn remove_block(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1042,5 +1040,100 @@ pub async fn remove_block(
     (
         StatusCode::OK,
         Json(json!({ "blocked_user_ids": blocked_user_ids })),
+    )
+}
+
+pub async fn admin_get_settings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let (_token, admin) = match require_auth(&state, &headers).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    if admin.is_admin == 0 {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Admin access required" })),
+        );
+    }
+
+    let max_bytes = state.max_total_storage_bytes.load(Ordering::Relaxed);
+    let (meme_count, used_bytes): (i64, i64) =
+        sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM memes")
+            .fetch_one(&state.db)
+            .await
+            .unwrap_or((0, 0));
+
+    (
+        StatusCode::OK,
+        Json(json!(AdminSettingsResponse {
+            max_total_storage_mb: max_bytes / (1024 * 1024),
+            max_total_storage_bytes: max_bytes,
+            used_bytes,
+            meme_count,
+            max_upload_mb: state.max_upload_bytes / (1024 * 1024),
+        })),
+    )
+}
+
+pub async fn admin_update_settings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<AdminUpdateSettingsRequest>,
+) -> impl IntoResponse {
+    let (_token, admin) = match require_auth(&state, &headers).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    if admin.is_admin == 0 {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Admin access required" })),
+        );
+    }
+
+    if !(64..=1_048_576).contains(&req.max_total_storage_mb) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Storage limit must be between 64 MB and 1048576 MB (1 TB)" })),
+        );
+    }
+
+    let bytes = req.max_total_storage_mb * 1024 * 1024;
+    if sqlx::query(
+        "INSERT INTO server_settings (key, value) VALUES ('max_total_storage_bytes', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    )
+    .bind(bytes.to_string())
+    .execute(&state.db)
+    .await
+    .is_err()
+    {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "Failed to save settings" })),
+        );
+    }
+
+    state
+        .max_total_storage_bytes
+        .store(bytes, Ordering::Relaxed);
+
+    let (meme_count, used_bytes): (i64, i64) =
+        sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM memes")
+            .fetch_one(&state.db)
+            .await
+            .unwrap_or((0, 0));
+
+    (
+        StatusCode::OK,
+        Json(json!(AdminSettingsResponse {
+            max_total_storage_mb: req.max_total_storage_mb,
+            max_total_storage_bytes: bytes,
+            used_bytes,
+            meme_count,
+            max_upload_mb: state.max_upload_bytes / (1024 * 1024),
+        })),
     )
 }

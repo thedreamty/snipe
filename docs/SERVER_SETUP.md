@@ -260,8 +260,10 @@ Verify health:
 
 ```bash
 curl -sS https://snipe.example.com/api/health
-# Expected: {"status":"ok","version":"1.1.0"}
+# Expected: {"status":"ok","version":"1.2.0"}
 ```
+
+> **Tip:** Starting with `v1.2.0`, admins can also adjust the total vault storage limit live from **Settings → Admin → Storage** without restarting the server.
 
 ---
 

@@ -115,8 +115,13 @@ async fn run_migrations(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             volume REAL NOT NULL DEFAULT 1.0,
             created_at TEXT NOT NULL
         )",
+        "CREATE TABLE IF NOT EXISTS server_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )",
         "CREATE INDEX IF NOT EXISTS idx_memes_created_at ON memes(created_at DESC)",
         "CREATE INDEX IF NOT EXISTS idx_deliveries_created_at ON deliveries(created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_deliveries_meme_id ON deliveries(meme_id)",
         "CREATE INDEX IF NOT EXISTS idx_collections_created_at ON collections(created_at DESC)",
     ];
 

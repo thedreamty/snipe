@@ -4,6 +4,7 @@ import type {
   HotkeyStatus,
   LocalHostConfig,
   LocalHostStatus,
+  MonitorInfo,
   OverlayPayload,
   OverlaySettings,
   ServerProfile,
@@ -27,6 +28,7 @@ export const DEFAULT_HOTKEYS: HotkeyConfig = {
 
 export const DEFAULT_SETTINGS: OverlaySettings = {
   position: 'top-right',
+  monitorName: null,
   volume: 0.75,
   imageDurationMs: 5000,
   cooldownSec: 0,
@@ -34,11 +36,44 @@ export const DEFAULT_SETTINGS: OverlaySettings = {
   scale: 1.0,
   opacity: 1.0,
   dnd: false,
+  dndUntil: null,
   clickToClose: false,
   closeToTray: true,
   hotkeys: { ...DEFAULT_HOTKEYS },
   excludedProcesses: [],
 };
+
+export const SUPPORTED_MEDIA_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'video/mp4',
+  'video/webm',
+  'audio/mpeg',
+  'audio/ogg',
+]);
+
+export const SUPPORTED_MEDIA_EXTS = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'webp',
+  'gif',
+  'mp4',
+  'webm',
+  'mp3',
+  'ogg',
+]);
+
+export function isSupportedMediaFile(file: File): boolean {
+  const mime = (file.type || '').toLowerCase().trim();
+  if (mime && mime !== 'application/octet-stream') {
+    return SUPPORTED_MEDIA_MIMES.has(mime);
+  }
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  return SUPPORTED_MEDIA_EXTS.has(ext);
+}
 
 export function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -240,8 +275,17 @@ export function loadOverlaySettings(): OverlaySettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS, hotkeys: { ...DEFAULT_HOTKEYS } };
     const parsed = JSON.parse(raw) as Partial<OverlaySettings>;
+    const rawDndUntil =
+      typeof parsed.dndUntil === 'number' && Number.isFinite(parsed.dndUntil)
+        ? parsed.dndUntil
+        : null;
+    const dndExpired = Boolean(parsed.dnd) && rawDndUntil !== null && rawDndUntil <= Date.now();
     return {
       position: parsed.position ?? DEFAULT_SETTINGS.position,
+      monitorName:
+        typeof parsed.monitorName === 'string' && parsed.monitorName.trim()
+          ? parsed.monitorName
+          : null,
       volume:
         typeof parsed.volume === 'number'
           ? Math.max(0, Math.min(1, parsed.volume))
@@ -266,7 +310,8 @@ export function loadOverlaySettings(): OverlaySettings {
         typeof parsed.opacity === 'number'
           ? Math.max(0.4, Math.min(1.0, parsed.opacity))
           : DEFAULT_SETTINGS.opacity,
-      dnd: Boolean(parsed.dnd),
+      dnd: dndExpired ? false : Boolean(parsed.dnd),
+      dndUntil: dndExpired || !parsed.dnd ? null : rawDndUntil,
       clickToClose: Boolean(parsed.clickToClose),
       closeToTray: parsed.closeToTray !== false,
       hotkeys: {
@@ -396,6 +441,18 @@ export async function setDesktopOverlayAppearance(
     opacity: Math.max(0.4, Math.min(1.0, opacity)),
     position: position ?? null,
   });
+}
+
+export async function listDesktopMonitors(): Promise<MonitorInfo[]> {
+  if (!isTauri()) return [];
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<MonitorInfo[]>('list_monitors');
+}
+
+export async function setDesktopOverlayMonitor(monitorName: string | null): Promise<void> {
+  if (!isTauri()) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('set_overlay_monitor', { monitorName: monitorName || null });
 }
 
 export function loadLocalHostConfig(): LocalHostConfig {

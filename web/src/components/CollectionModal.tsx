@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Check, FolderPlus, Globe, Lock, Plus, X } from 'lucide-react';
+import { Check, FolderPlus, Globe, Lock, Pencil, Plus, X } from 'lucide-react';
 import { apiFetch } from '../lib/platform';
 import type { I18nDict } from '../lib/i18n';
 import type { Collection } from '../types';
@@ -267,6 +267,153 @@ export function CollectionAssignModal({
             {t.close}
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+interface EditProps {
+  t: I18nDict;
+  collection: Collection;
+  onClose: () => void;
+  onUpdated: (col: Collection) => void;
+}
+
+export function CollectionEditModal({ t, collection, onClose, onUpdated }: EditProps) {
+  const [name, setName] = useState(collection.name);
+  const [description, setDescription] = useState(collection.description);
+  const [isPublic, setIsPublic] = useState(collection.is_public);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (name.trim().length < 2) {
+      setError(t.collectionName);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await apiFetch<{ collection: Collection }>(`/api/collections/${collection.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: name.trim(),
+          description: description.trim(),
+          is_public: isPublic,
+        }),
+      });
+      onUpdated(res.collection);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Error');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+      <div className="w-full max-w-[460px] bg-[#0A0A0A] border border-[#262626] rounded-xl overflow-hidden">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[#1E1E1E]">
+          <div className="flex items-center gap-2.5">
+            <Pencil className="w-4 h-4 text-white" strokeWidth={2.2} />
+            <span className="text-[15px] font-semibold text-white">{t.editCollection}</span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-[#777777] hover:text-white transition-colors duration-75"
+            aria-label={t.close}
+          >
+            <X className="w-5 h-5" strokeWidth={2.2} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-6 space-y-5">
+          <div>
+            <label className="block text-[12px] font-mono-ui uppercase tracking-wider text-[#888888] mb-2">
+              {t.collectionName}
+            </label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={50}
+              className="w-full h-11 px-4 bg-black border border-[#262626] focus:border-[#666666] rounded-lg text-[14px] text-white outline-none transition-colors duration-75"
+              required
+            />
+          </div>
+
+          <div>
+            <label className="block text-[12px] font-mono-ui uppercase tracking-wider text-[#888888] mb-2">
+              {t.collectionDesc}
+            </label>
+            <input
+              type="text"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              maxLength={180}
+              className="w-full h-11 px-4 bg-black border border-[#262626] focus:border-[#666666] rounded-lg text-[14px] text-white outline-none transition-colors duration-75"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setIsPublic(true)}
+              className={`p-3 rounded-lg border text-left transition-all duration-75 ${
+                isPublic
+                  ? 'bg-[#141414] border-white text-white'
+                  : 'bg-black border-[#222222] text-[#888888] hover:border-[#444444]'
+              }`}
+            >
+              <div className="flex items-center gap-2 text-[13px] font-medium">
+                <Globe className="w-4 h-4" strokeWidth={2.2} />
+                <span>{t.publicCollection}</span>
+              </div>
+              <div className="text-[11px] text-[#777777] mt-1">{t.publicHint}</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsPublic(false)}
+              className={`p-3 rounded-lg border text-left transition-all duration-75 ${
+                !isPublic
+                  ? 'bg-[#141414] border-white text-white'
+                  : 'bg-black border-[#222222] text-[#888888] hover:border-[#444444]'
+              }`}
+            >
+              <div className="flex items-center gap-2 text-[13px] font-medium">
+                <Lock className="w-4 h-4" strokeWidth={2.2} />
+                <span>{t.privateCollection}</span>
+              </div>
+              <div className="text-[11px] text-[#777777] mt-1">{t.privateHint}</div>
+            </button>
+          </div>
+
+          {error && (
+            <div className="text-[13px] text-[#FF5F5F] bg-[#1A0909] border border-[#3B1515] rounded-lg px-4 py-2.5">
+              {error}
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-10 px-4 text-[13px] font-medium text-[#CCCCCC] hover:text-white border border-[#2A2A2A] hover:border-[#555555] rounded-lg transition-all duration-75"
+            >
+              {t.cancel}
+            </button>
+            <button
+              type="submit"
+              disabled={loading || name.trim().length < 2}
+              className="h-10 px-5 bg-white hover:bg-[#E5E5E5] active:scale-[0.98] disabled:opacity-40 text-black text-[13px] font-semibold rounded-lg transition-all duration-75"
+            >
+              {loading ? t.loading : t.save}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   );

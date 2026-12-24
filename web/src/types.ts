@@ -96,6 +96,7 @@ export interface Meme {
   is_favorite: boolean;
   media_url: string;
   thumb_url: string | null;
+  delivery_count?: number;
   created_at: string;
 }
 
@@ -136,9 +137,18 @@ export interface StatsResponse {
   total_memes: number;
   total_deliveries: number;
   total_bytes: number;
+  max_total_storage_bytes?: number;
   top_snipers: LeaderEntry[];
   top_targets: LeaderEntry[];
   top_memes: TopMemeEntry[];
+}
+
+export interface AdminServerSettings {
+  max_total_storage_mb: number;
+  max_total_storage_bytes: number;
+  used_bytes: number;
+  meme_count: number;
+  max_upload_mb: number;
 }
 
 export interface ActiveProcessInfo {
@@ -176,8 +186,18 @@ export interface LocalHostConfig {
   autoStart: boolean;
 }
 
+export interface MonitorInfo {
+  name: string;
+  label: string;
+  width: number;
+  height: number;
+  scaleFactor: number;
+  isPrimary: boolean;
+}
+
 export interface OverlaySettings {
   position: OverlayPosition;
+  monitorName?: string | null;
   volume: number;
   imageDurationMs: number;
   cooldownSec: number;
@@ -185,6 +205,7 @@ export interface OverlaySettings {
   scale: number;
   opacity: number;
   dnd: boolean;
+  dndUntil?: number | null;
   clickToClose: boolean;
   closeToTray: boolean;
   hotkeys: HotkeyConfig;

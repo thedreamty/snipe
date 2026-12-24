@@ -1,4 +1,10 @@
-use std::{collections::HashSet, net::IpAddr, path::PathBuf, time::Duration};
+use std::{
+    collections::HashSet,
+    net::IpAddr,
+    path::PathBuf,
+    sync::atomic::Ordering,
+    time::Duration,
+};
 
 use axum::{
     body::Body,
@@ -174,6 +180,7 @@ async fn try_trim_video(
     ext: &str,
     start: f64,
     end: f64,
+    normalize_audio: bool,
 ) -> Option<Vec<u8>> {
     let tmp_dir = state
         .media_dir
@@ -197,32 +204,33 @@ async fn try_trim_video(
     let in_s = in_path.to_string_lossy().to_string();
     let out_s = out_path.to_string_lossy().to_string();
 
+    let mut args = vec![
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-ss",
+        &start_s,
+        "-to",
+        &end_s,
+        "-i",
+        &in_s,
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "23",
+    ];
+    if normalize_audio {
+        args.extend(["-af", "loudnorm=I=-16:TP=-1.5:LRA=11"]);
+    }
+    args.extend(["-c:a", "aac", "-movflags", "+faststart", &out_s]);
+
     let status = tokio::time::timeout(
         Duration::from_secs(60),
         Command::new("ffmpeg")
-            .args([
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-y",
-                "-ss",
-                &start_s,
-                "-to",
-                &end_s,
-                "-i",
-                &in_s,
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-crf",
-                "23",
-                "-c:a",
-                "aac",
-                "-movflags",
-                "+faststart",
-                &out_s,
-            ])
+            .args(&args)
             .kill_on_drop(true)
             .status(),
     )
@@ -236,7 +244,133 @@ async fn try_trim_video(
     let _ = tokio::fs::remove_file(&in_path).await;
     let _ = tokio::fs::remove_file(&out_path).await;
 
-    result.filter(|b| !b.is_empty())
+    result.filter(|b| !b.is_empty() && b.len() <= state.max_upload_bytes)
+}
+
+async fn try_normalize_audio(
+    state: &AppState,
+    bytes: &[u8],
+    ext: &str,
+    media_kind: &str,
+) -> Option<Vec<u8>> {
+    if media_kind != "video" && media_kind != "audio" {
+        return None;
+    }
+    let tmp_dir = state
+        .media_dir
+        .parent()
+        .unwrap_or(&state.media_dir)
+        .join("tmp");
+    if tokio::fs::create_dir_all(&tmp_dir).await.is_err() {
+        return None;
+    }
+
+    let id = Uuid::new_v4().to_string();
+    let in_path = tmp_dir.join(format!("{}.in.{}", id, ext));
+    let out_ext = if media_kind == "video" {
+        if ext == "webm" { "webm" } else { "mp4" }
+    } else if ext == "ogg" {
+        "ogg"
+    } else {
+        "mp3"
+    };
+    let out_path = tmp_dir.join(format!("{}.out.{}", id, out_ext));
+
+    if tokio::fs::write(&in_path, bytes).await.is_err() {
+        return None;
+    }
+
+    let in_s = in_path.to_string_lossy().to_string();
+    let out_s = out_path.to_string_lossy().to_string();
+
+    let args: Vec<&str> = if media_kind == "video" {
+        if out_ext == "webm" {
+            vec![
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-i",
+                &in_s,
+                "-c:v",
+                "copy",
+                "-af",
+                "loudnorm=I=-16:TP=-1.5:LRA=11",
+                "-c:a",
+                "libopus",
+                &out_s,
+            ]
+        } else {
+            vec![
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-i",
+                &in_s,
+                "-c:v",
+                "copy",
+                "-af",
+                "loudnorm=I=-16:TP=-1.5:LRA=11",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-movflags",
+                "+faststart",
+                &out_s,
+            ]
+        }
+    } else if out_ext == "ogg" {
+        vec![
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            &in_s,
+            "-af",
+            "loudnorm=I=-16:TP=-1.5:LRA=11",
+            "-c:a",
+            "libopus",
+            &out_s,
+        ]
+    } else {
+        vec![
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            &in_s,
+            "-af",
+            "loudnorm=I=-16:TP=-1.5:LRA=11",
+            "-c:a",
+            "libmp3lame",
+            "-q:a",
+            "2",
+            &out_s,
+        ]
+    };
+
+    let status = tokio::time::timeout(
+        Duration::from_secs(60),
+        Command::new("ffmpeg")
+            .args(&args)
+            .kill_on_drop(true)
+            .status(),
+    )
+    .await;
+
+    let result = match status {
+        Ok(Ok(st)) if st.success() => tokio::fs::read(&out_path).await.ok(),
+        _ => None,
+    };
+
+    let _ = tokio::fs::remove_file(&in_path).await;
+    let _ = tokio::fs::remove_file(&out_path).await;
+
+    result.filter(|b| !b.is_empty() && b.len() <= state.max_upload_bytes)
 }
 
 async fn store_validated_media(
@@ -299,7 +433,7 @@ async fn store_validated_media(
         .fetch_one(&state.db)
         .await
         .unwrap_or((0,));
-    if used_bytes + (bytes.len() as i64) > state.max_total_storage_bytes {
+    if used_bytes + (bytes.len() as i64) > state.max_total_storage_bytes.load(Ordering::Relaxed) {
         return (
             StatusCode::INSUFFICIENT_STORAGE,
             Json(json!({ "error": "Vault storage quota exceeded" })),
@@ -396,6 +530,7 @@ pub async fn upload_meme(
     let mut tags_field: String = String::new();
     let mut trim_start: Option<f64> = None;
     let mut trim_end: Option<f64> = None;
+    let mut normalize_audio = false;
 
     while let Ok(Some(field)) = multipart.next_field().await {
         let name = field.name().unwrap_or_default().to_string();
@@ -447,6 +582,12 @@ pub async fn upload_meme(
                     trim_end = val.trim().parse::<f64>().ok();
                 }
             }
+            "normalize_audio" => {
+                if let Ok(val) = field.text().await {
+                    let v = val.trim();
+                    normalize_audio = v == "1" || v.eq_ignore_ascii_case("true");
+                }
+            }
             _ => {}
         }
     }
@@ -458,14 +599,28 @@ pub async fn upload_meme(
         );
     };
 
+    let mut trimmed_applied = false;
     if let (Some(start), Some(end)) = (trim_start, trim_end) {
         if start.is_finite() && end.is_finite() && start >= 0.0 && end > start && (end - start) >= 0.3
         {
             if let Some(kind) = infer::get(&bytes) {
                 if let Some((ext, "video")) = allowed_media_info(kind.mime_type()) {
-                    if let Some(trimmed) = try_trim_video(&state, &bytes, ext, start, end).await {
+                    if let Some(trimmed) =
+                        try_trim_video(&state, &bytes, ext, start, end, normalize_audio).await
+                    {
                         bytes = trimmed;
+                        trimmed_applied = true;
                     }
+                }
+            }
+        }
+    }
+
+    if normalize_audio && !trimmed_applied {
+        if let Some(kind) = infer::get(&bytes) {
+            if let Some((ext, media_kind)) = allowed_media_info(kind.mime_type()) {
+                if let Some(norm) = try_normalize_audio(&state, &bytes, ext, media_kind).await {
+                    bytes = norm;
                 }
             }
         }
@@ -589,11 +744,18 @@ pub async fn import_url(
 
             if stream_ok && !buf.is_empty() {
                 if let Some(kind) = infer::get(&buf) {
-                    if allowed_media_info(kind.mime_type()).is_some() {
+                    if let Some((ext, media_kind)) = allowed_media_info(kind.mime_type()) {
+                        let final_bytes = if req.normalize_audio {
+                            try_normalize_audio(&state, &buf, ext, media_kind)
+                                .await
+                                .unwrap_or(buf)
+                        } else {
+                            buf
+                        };
                         return store_validated_media(
                             &state,
                             &user.id,
-                            buf,
+                            final_bytes,
                             req.title,
                             tags_field,
                             &url_fallback_name,
@@ -703,10 +865,25 @@ pub async fn import_url(
 
     match read_bytes {
         Ok(bytes) => {
+            let final_bytes = if req.normalize_audio {
+                if let Some(kind) = infer::get(&bytes) {
+                    if let Some((ext, media_kind)) = allowed_media_info(kind.mime_type()) {
+                        try_normalize_audio(&state, &bytes, ext, media_kind)
+                            .await
+                            .unwrap_or(bytes)
+                    } else {
+                        bytes
+                    }
+                } else {
+                    bytes
+                }
+            } else {
+                bytes
+            };
             store_validated_media(
                 &state,
                 &user.id,
-                bytes,
+                final_bytes,
                 req.title,
                 tags_field,
                 &url_fallback_name,
@@ -730,6 +907,7 @@ async fn fetch_meme_by_hash(
                 m.uploaded_by, u.display_name AS uploader_name,
                 CASE WHEN f.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_favorite,
                 m.has_thumb,
+                (SELECT COUNT(*) FROM deliveries d WHERE d.meme_id = m.id) AS delivery_count,
                 m.created_at
          FROM memes m
          INNER JOIN users u ON u.id = m.uploaded_by
@@ -752,6 +930,7 @@ async fn fetch_meme_by_id(
                 m.uploaded_by, u.display_name AS uploader_name,
                 CASE WHEN f.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_favorite,
                 m.has_thumb,
+                (SELECT COUNT(*) FROM deliveries d WHERE d.meme_id = m.id) AS delivery_count,
                 m.created_at
          FROM memes m
          INNER JOIN users u ON u.id = m.uploaded_by
@@ -779,6 +958,7 @@ pub async fn list_memes(
                 m.uploaded_by, u.display_name AS uploader_name,
                 CASE WHEN f.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_favorite,
                 m.has_thumb,
+                (SELECT COUNT(*) FROM deliveries d WHERE d.meme_id = m.id) AS delivery_count,
                 m.created_at
          FROM memes m
          INNER JOIN users u ON u.id = m.uploaded_by

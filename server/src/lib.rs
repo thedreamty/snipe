@@ -7,7 +7,11 @@ mod rooms;
 mod security;
 mod ws;
 
-use std::{net::SocketAddr, path::PathBuf, sync::Arc};
+use std::{
+    net::SocketAddr,
+    path::PathBuf,
+    sync::{atomic::AtomicI64, Arc},
+};
 
 use axum::{
     body::Body,
@@ -39,7 +43,7 @@ pub struct AppState {
     pub limiter: RateLimiter,
     pub media_dir: PathBuf,
     pub max_upload_bytes: usize,
-    pub max_total_storage_bytes: i64,
+    pub max_total_storage_bytes: Arc<AtomicI64>,
 }
 
 #[derive(Clone)]
@@ -80,11 +84,22 @@ async fn build_app(config: &ServerConfig) -> Result<(Router, Option<String>), St
         .map_err(|e| format!("Failed to create media directory: {}", e))?;
 
     let max_upload_bytes = config.max_upload_mb.max(1) * 1024 * 1024;
-    let max_total_storage_bytes = config.max_total_storage_mb.max(64) * 1024 * 1024;
+    let default_storage_bytes = config.max_total_storage_mb.max(64) * 1024 * 1024;
 
     let (pool, bootstrap_invite) = db::init_db(&config.data_dir)
         .await
         .map_err(|e| format!("Failed to initialize SQLite database: {}", e))?;
+
+    let saved_storage_bytes: Option<(String,)> =
+        sqlx::query_as("SELECT value FROM server_settings WHERE key = 'max_total_storage_bytes'")
+            .fetch_optional(&pool)
+            .await
+            .ok()
+            .flatten();
+    let max_total_storage_bytes = saved_storage_bytes
+        .and_then(|(v,)| v.parse::<i64>().ok())
+        .filter(|&b| (64 * 1024 * 1024..=1024 * 1024 * 1024 * 1024).contains(&b))
+        .unwrap_or(default_storage_bytes);
 
     let hub = WsHub::new();
     let dnd_rows: Vec<(String,)> = sqlx::query_as("SELECT id FROM users WHERE dnd != 0")
@@ -100,7 +115,7 @@ async fn build_app(config: &ServerConfig) -> Result<(Router, Option<String>), St
         limiter: RateLimiter::new(),
         media_dir,
         max_upload_bytes,
-        max_total_storage_bytes,
+        max_total_storage_bytes: Arc::new(AtomicI64::new(max_total_storage_bytes)),
     };
 
     let parsed_origins: Vec<HeaderValue> = config
@@ -151,6 +166,10 @@ async fn build_app(config: &ServerConfig) -> Result<(Router, Option<String>), St
         .route(
             "/admin/users/{id}/revoke-sessions",
             post(auth::admin_revoke_user_sessions),
+        )
+        .route(
+            "/admin/settings",
+            get(auth::admin_get_settings).patch(auth::admin_update_settings),
         )
         .route("/invites", get(auth::list_invites).post(auth::create_invite))
         .route("/invites/{code}", delete(auth::delete_invite))

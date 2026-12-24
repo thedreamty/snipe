@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::atomic::Ordering};
 
 use axum::{
     extract::{Path, State},
@@ -604,6 +604,7 @@ pub async fn get_stats(State(state): State<AppState>, headers: HeaderMap) -> imp
             total_memes,
             total_deliveries,
             total_bytes,
+            max_total_storage_bytes: state.max_total_storage_bytes.load(Ordering::Relaxed),
             top_snipers,
             top_targets,
             top_memes,

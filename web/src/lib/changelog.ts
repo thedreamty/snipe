@@ -24,113 +24,89 @@ export const LATEST_CHANGELOG: ChangelogBundle = {
   ru: [
     {
       icon: 'sparkles',
-      title: 'Надёжные обновления и защита от дублей',
+      title: 'Предпросмотр мемов со своим плеером',
       description:
-        'Автообновление теперь правильно обновляет и установленную версию, и portable (ждёт полного закрытия программы без отката на старую версию). Путь автозапуска обновляется сам, а повторный запуск просто открывает уже запущенное окно.',
-    },
-    {
-      icon: 'server',
-      title: 'Свой хост прямо на Windows',
-      description:
-        'Сервер можно поднять одной кнопкой внутри приложения — без аренды VPS. Работает по локалке, Radmin VPN и Tailscale.',
-    },
-    {
-      icon: 'server',
-      title: 'Профили серверов',
-      description:
-        'Переключайтесь между разными серверами друзей в один клик — без выхода из аккаунта и повторного ввода пароля.',
+        'Нажмите на любой мем или заголовок, чтобы открыть полный просмотр. Для видео и аудио — собственный минималистичный плеер с перемоткой, повтором, громкостью, полным экраном и эквалайзером (Space, M, F, стрелки).',
     },
     {
       icon: 'sliders',
-      title: 'Живая настройка оверлея без потери фокуса',
+      title: 'Выбор монитора и фикс кликов оверлея',
       description:
-        'Громкость, прозрачность, масштаб и угол экрана меняются мгновенно, даже когда мем уже идёт — а появление оверлея больше не сбивает ввод и мышь в играх.',
-    },
-    {
-      icon: 'layers',
-      title: 'Лимит очереди',
-      description:
-        'Можно выбрать, сколько мемов максимум ждёт показа в очереди, или отключить очередь полностью.',
-    },
-    {
-      icon: 'radio',
-      title: 'Точный статус «В сети»',
-      description:
-        'Друзья отображаются в сети, только когда у них действительно открыто приложение на ПК, а не просто вкладка в браузере.',
-    },
-    {
-      icon: 'sparkles',
-      title: 'Отдельная вкладка GIF и анимация избранного',
-      description:
-        'Для гифок появилась своя категория, «Избранное» переехало ближе со звёздочкой, а добавление мема теперь красиво анимируется.',
-    },
-    {
-      icon: 'users',
-      title: 'Управление пользователями для админов',
-      description:
-        'Администратор может выдавать и снимать права, сбрасывать сессии и удалять аккаунты. Первый зарегистрированный на сервере становится админом автоматически.',
+        'Владельцы нескольких экранов могут выбрать, на какой монитор прилетают мемы. Скрытый оверлей больше никогда не блокирует клики на рабочем столе и в окнах.',
     },
     {
       icon: 'bell',
-      title: 'Уведомления об обновлениях и порядок в настройках',
+      title: 'Временный DND (таймер)',
       description:
-        'Если вышла новая версия, в верхней полосе появится кнопка обновления. Настройки разложены по понятным разделам, а в микшере громкости появился логотип SNIPE.',
+        'Режим «Не беспокоить» теперь можно включить на 15 минут, 1 час, 3 часа или пока не выключите — прямо из шапки и трея, с обратным отсчётом и автовыключением.',
+    },
+    {
+      icon: 'layers',
+      title: 'Сортировка, кликабельные теги и «Случайный»',
+      description:
+        'Сортируйте базу по новизне, популярности, размеру или алфавиту, фильтруйте кликом по #тегам и отправляйте друзьям случайный мем из раздела или коллекции.',
+    },
+    {
+      icon: 'sparkles',
+      title: 'Умные обложки и редактирование коллекций',
+      description:
+        'Обложки коллекций теперь красиво подстраиваются под 1, 2, 3 и 4+ мема. Название, описание и приватность коллекции можно менять в любой момент.',
+    },
+    {
+      icon: 'server',
+      title: 'Лимит памяти в админке и выравнивание громкости',
+      description:
+        'Администратор может менять максимальный объём хранилища на лету (Настройки → Админ → Память), а при загрузке видео или аудио можно включить автонормализацию громкости.',
+    },
+    {
+      icon: 'radio',
+      title: 'Обновлённый интерфейс и плавные анимации',
+      description:
+        'Панель вкладок и поиска разложена в две удобные строки, переключение разделов и кнопка снайпа получили плавные анимации, добавлены уведомления о неверном формате файла и аккуратный drag-and-drop.',
     },
   ],
   en: [
     {
       icon: 'sparkles',
-      title: 'Reliable auto-updates & single-instance guard',
+      title: 'Meme preview with custom player',
       description:
-        'In-app updates now properly upgrade both installer and portable builds (waiting for a clean exit instead of rolling back). Autostart path updates automatically, and launching SNIPE again focuses the running window.',
-    },
-    {
-      icon: 'server',
-      title: 'Built-in Windows server host',
-      description:
-        'Start your own private SNIPE server in one click right inside the desktop app — no VPS required. Works over LAN, Radmin VPN, and Tailscale.',
-    },
-    {
-      icon: 'server',
-      title: 'Server profiles',
-      description:
-        'Switch between different friends’ servers in one click without signing out or re-entering your password.',
+        'Click any meme card or title for full preview. Videos and audio use a custom minimalist player with seek bar, loop, volume, fullscreen, and equalizer (Space, M, F, arrows).',
     },
     {
       icon: 'sliders',
-      title: 'Live overlay controls & no focus stealing',
+      title: 'Monitor picker & click-through fix',
       description:
-        'Volume, opacity, scale, and screen corner update instantly while playing — and incoming overlays never interrupt typing or mouse input in games.',
-    },
-    {
-      icon: 'layers',
-      title: 'Queue limit setting',
-      description:
-        'Pick how many memes can wait in the queue at once, or disable queuing altogether.',
-    },
-    {
-      icon: 'radio',
-      title: 'Accurate Online status',
-      description:
-        'Friends show as online only when their desktop app is actually running, not just when a browser tab is open.',
-    },
-    {
-      icon: 'sparkles',
-      title: 'GIF tab & animated Favorites',
-      description:
-        'GIFs now have their own tab, Favorites moved up front with a star icon, and starring a meme plays a crisp pop animation.',
-    },
-    {
-      icon: 'users',
-      title: 'Admin user management',
-      description:
-        'Admins can grant or remove admin rights, sign out active sessions, and delete accounts. The first account on a fresh server becomes Admin automatically.',
+        'Choose which display receives incoming overlays in Settings → Overlay. Inactive overlays are now completely click-through and never block desktop or game input.',
     },
     {
       icon: 'bell',
-      title: 'Update alerts & cleaner Settings',
+      title: 'Timed Do Not Disturb',
       description:
-        'A quick update button appears in the title bar when a new release is out. Settings are neatly grouped by topic, and SNIPE now shows its own icon in the volume mixer.',
+        'Pause incoming memes for 15 minutes, 1 hour, 3 hours, or until turned off from both the header and system tray, complete with a live countdown.',
+    },
+    {
+      icon: 'layers',
+      title: 'Sorting, clickable tags & Random meme',
+      description:
+        'Sort your vault by newest, popular, largest, or A–Z, filter with one click on any #tag, and fire a random meme from your current view or collection.',
+    },
+    {
+      icon: 'sparkles',
+      title: 'Adaptive covers & editable collections',
+      description:
+        'Collection covers now adapt cleanly for 1, 2, 3, and 4+ memes. Rename collections, update descriptions, and toggle visibility anytime.',
+    },
+    {
+      icon: 'server',
+      title: 'Admin storage quota & audio loudness leveling',
+      description:
+        'Admins can set the total vault storage limit live (Settings → Admin → Storage), and uploads now support optional loudness normalization via ffmpeg.',
+    },
+    {
+      icon: 'radio',
+      title: 'Cleaner toolbar & smoother animations',
+      description:
+        'Tabs and search now sit in a clean two-row layout, tab switches and the Snipe button feature crisp animations, and unsupported files now show clear error alerts.',
     },
   ],
 };

@@ -1,6 +1,6 @@
 use tauri::{
     image::Image,
-    menu::{CheckMenuItem, IconMenuItem, Menu, MenuItem, PredefinedMenuItem},
+    menu::{CheckMenuItem, IconMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     AppHandle, Manager, Wry,
 };
 
@@ -145,6 +145,10 @@ pub fn build_tray_menu(app: &AppHandle, lang: &str, dnd_checked: bool) -> tauri:
     let header_text = format!("SNIPE v{}", env!("CARGO_PKG_VERSION"));
     let show_text = if is_ru { "Открыть SNIPE" } else { "Open SNIPE" };
     let dnd_text = if is_ru { "Не беспокоить" } else { "Do Not Disturb" };
+    let dnd_for_text = if is_ru { "Не беспокоить на..." } else { "DND for..." };
+    let dnd_15m_text = if is_ru { "15 минут" } else { "15 minutes" };
+    let dnd_1h_text = if is_ru { "1 час" } else { "1 hour" };
+    let dnd_3h_text = if is_ru { "3 часа" } else { "3 hours" };
     let skip_text = if is_ru { "Пропустить мем" } else { "Skip Current Meme" };
     let stop_text = if is_ru { "Очистить очередь" } else { "Clear Queue" };
     let quit_text = if is_ru { "Выйти" } else { "Quit" };
@@ -153,6 +157,10 @@ pub fn build_tray_menu(app: &AppHandle, lang: &str, dnd_checked: bool) -> tauri:
     let sep1 = PredefinedMenuItem::separator(app)?;
     let show_item = IconMenuItem::with_id(app, "show", show_text, true, Some(icon_open()), None::<&str>)?;
     let dnd_item = CheckMenuItem::with_id(app, "dnd", dnd_text, true, dnd_checked, None::<&str>)?;
+    let dnd_15m = MenuItem::with_id(app, "dnd_15m", dnd_15m_text, true, None::<&str>)?;
+    let dnd_1h = MenuItem::with_id(app, "dnd_1h", dnd_1h_text, true, None::<&str>)?;
+    let dnd_3h = MenuItem::with_id(app, "dnd_3h", dnd_3h_text, true, None::<&str>)?;
+    let dnd_sub = Submenu::with_items(app, dnd_for_text, true, &[&dnd_15m, &dnd_1h, &dnd_3h])?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let skip_item = IconMenuItem::with_id(app, "skip", skip_text, true, Some(icon_skip()), None::<&str>)?;
     let stop_item = IconMenuItem::with_id(app, "stop", stop_text, true, Some(icon_clear()), None::<&str>)?;
@@ -166,6 +174,7 @@ pub fn build_tray_menu(app: &AppHandle, lang: &str, dnd_checked: bool) -> tauri:
             &sep1,
             &show_item,
             &dnd_item,
+            &dnd_sub,
             &sep2,
             &skip_item,
             &stop_item,
