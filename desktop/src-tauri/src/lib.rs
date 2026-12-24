@@ -1,3 +1,5 @@
+mod audio_session;
+mod local_host;
 mod processes;
 mod tray;
 mod updater;
@@ -6,7 +8,7 @@ use std::{
     collections::VecDeque,
     str::FromStr,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Mutex,
     },
 };
@@ -26,6 +28,7 @@ pub(crate) struct DndState(pub AtomicBool);
 struct ClickToCloseState(AtomicBool);
 struct CloseToTrayState(AtomicBool);
 pub(crate) struct LangState(pub Mutex<String>);
+struct MaxQueueState(AtomicUsize);
 struct ExcludedProcessesState(Mutex<Vec<String>>);
 
 #[derive(Default)]
@@ -105,29 +108,160 @@ pub struct OverlayPlayEvent {
     pub click_to_close: bool,
 }
 
-fn position_overlay(window: &tauri::WebviewWindow, position: &str, logical_w: f64, logical_h: f64) {
-    if let Ok(Some(monitor)) = window.primary_monitor() {
-        let scale = monitor.scale_factor();
-        let size = monitor.size();
-        let pos = monitor.position();
-        let w = (logical_w * scale) as i32;
-        let h = (logical_h * scale) as i32;
-        let margin = (MARGIN as f64 * scale) as i32;
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayAppearanceEvent {
+    pub scale: f32,
+    pub opacity: f32,
+    pub position: String,
+}
 
-        let (x, y) = match position {
-            "top-left" => (pos.x + margin, pos.y + margin),
-            "bottom-left" => (pos.x + margin, pos.y + size.height as i32 - h - margin * 2),
-            "bottom-right" => (
-                pos.x + size.width as i32 - w - margin,
-                pos.y + size.height as i32 - h - margin * 2,
-            ),
-            "center" => (
-                pos.x + (size.width as i32 - w) / 2,
-                pos.y + (size.height as i32 - h) / 2,
-            ),
-            _ => (pos.x + size.width as i32 - w - margin, pos.y + margin),
-        };
+fn compute_overlay_rect(
+    window: &tauri::WebviewWindow,
+    position: &str,
+    logical_w: f64,
+    logical_h: f64,
+) -> Option<(i32, i32, i32, i32)> {
+    let monitor = window.primary_monitor().ok()??;
+    let scale = monitor.scale_factor();
+    let size = monitor.size();
+    let pos = monitor.position();
+    let w = (logical_w * scale) as i32;
+    let h = (logical_h * scale) as i32;
+    let margin = (MARGIN as f64 * scale) as i32;
 
+    let (x, y) = match position {
+        "top-left" => (pos.x + margin, pos.y + margin),
+        "bottom-left" => (pos.x + margin, pos.y + size.height as i32 - h - margin * 2),
+        "bottom-right" => (
+            pos.x + size.width as i32 - w - margin,
+            pos.y + size.height as i32 - h - margin * 2,
+        ),
+        "center" => (
+            pos.x + (size.width as i32 - w) / 2,
+            pos.y + (size.height as i32 - h) / 2,
+        ),
+        _ => (pos.x + size.width as i32 - w - margin, pos.y + margin),
+    };
+    Some((x, y, w, h))
+}
+
+#[cfg(target_os = "windows")]
+fn apply_overlay_no_activate(window: &tauri::WebviewWindow) {
+    use windows_sys::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        },
+    };
+    if let Ok(raw) = window.hwnd() {
+        let hwnd = raw.0 as HWND;
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let next = ex | (WS_EX_NOACTIVATE as isize) | (WS_EX_TOOLWINDOW as isize);
+            if next != ex {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn apply_overlay_no_activate(_window: &tauri::WebviewWindow) {}
+
+#[cfg(target_os = "windows")]
+fn show_overlay_no_activate(
+    window: &tauri::WebviewWindow,
+    position: &str,
+    logical_w: f64,
+    logical_h: f64,
+) {
+    use windows_sys::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{
+            SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
+            SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
+        },
+    };
+    apply_overlay_no_activate(window);
+    if let (Ok(raw), Some((x, y, w, h))) = (
+        window.hwnd(),
+        compute_overlay_rect(window, position, logical_w, logical_h),
+    ) {
+        let hwnd = raw.0 as HWND;
+        unsafe {
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                x,
+                y,
+                w,
+                h,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
+            );
+        }
+    } else {
+        let _ = window.set_size(LogicalSize::new(logical_w, logical_h));
+        if let Some((x, y, _, _)) = compute_overlay_rect(window, position, logical_w, logical_h) {
+            let _ = window.set_position(PhysicalPosition::new(x, y));
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn show_overlay_no_activate(
+    window: &tauri::WebviewWindow,
+    position: &str,
+    logical_w: f64,
+    logical_h: f64,
+) {
+    let _ = window.set_size(LogicalSize::new(logical_w, logical_h));
+    if let Some((x, y, _, _)) = compute_overlay_rect(window, position, logical_w, logical_h) {
+        let _ = window.set_position(PhysicalPosition::new(x, y));
+    }
+    let _ = window.show();
+}
+
+#[cfg(target_os = "windows")]
+fn reposition_overlay_no_activate(
+    window: &tauri::WebviewWindow,
+    position: &str,
+    logical_w: f64,
+    logical_h: f64,
+) {
+    use windows_sys::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOOWNERZORDER},
+    };
+    if let (Ok(raw), Some((x, y, w, h))) = (
+        window.hwnd(),
+        compute_overlay_rect(window, position, logical_w, logical_h),
+    ) {
+        let hwnd = raw.0 as HWND;
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                x,
+                y,
+                w,
+                h,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn reposition_overlay_no_activate(
+    window: &tauri::WebviewWindow,
+    position: &str,
+    logical_w: f64,
+    logical_h: f64,
+) {
+    let _ = window.set_size(LogicalSize::new(logical_w, logical_h));
+    if let Some((x, y, _, _)) = compute_overlay_rect(window, position, logical_w, logical_h) {
         let _ = window.set_position(PhysicalPosition::new(x, y));
     }
 }
@@ -150,10 +284,8 @@ fn show_and_emit(app: &AppHandle, payload: OverlayPayload, position: String, que
     let logical_w = (OVERLAY_W as f64 * user_scale).round();
     let logical_h = (OVERLAY_H as f64 * user_scale).round();
     if let Some(overlay) = app.get_webview_window("overlay") {
-        let _ = overlay.set_size(LogicalSize::new(logical_w, logical_h));
-        position_overlay(&overlay, &position, logical_w, logical_h);
         let _ = overlay.set_ignore_cursor_events(!click_to_close);
-        let _ = overlay.show();
+        show_overlay_no_activate(&overlay, &position, logical_w, logical_h);
         let _ = overlay.emit(
             "snipe:play",
             OverlayPlayEvent {
@@ -163,6 +295,7 @@ fn show_and_emit(app: &AppHandle, payload: OverlayPayload, position: String, que
                 click_to_close,
             },
         );
+        audio_session::spawn_audio_branding_burst();
     }
 }
 
@@ -255,14 +388,14 @@ fn apply_shortcuts(app: &AppHandle, config: &HotkeyConfig) -> HotkeyStatus {
 fn trigger_overlay(
     app: AppHandle,
     dnd: State<'_, DndState>,
+    max_queue: State<'_, MaxQueueState>,
     excluded: State<'_, ExcludedProcessesState>,
     queue_state: State<'_, OverlayQueueState>,
     mut payload: OverlayPayload,
     position: String,
 ) -> Result<(), String> {
     let url_ok = payload.media_url.starts_with("https://")
-        || payload.media_url.starts_with("http://127.0.0.1")
-        || payload.media_url.starts_with("http://localhost");
+        || payload.media_url.starts_with("http://");
     if !url_ok {
         return Err("Invalid media URL scheme".to_string());
     }
@@ -281,12 +414,13 @@ fn trigger_overlay(
         }
     }
 
+    let limit = max_queue.0.load(Ordering::Relaxed).clamp(1, 50);
     let action = {
         let mut q = queue_state.0.lock().map_err(|_| "Queue lock failed")?;
         if q.current.is_none() {
             q.current = Some((payload.clone(), position.clone()));
             None
-        } else if q.pending.len() >= 25 {
+        } else if 1 + q.pending.len() >= limit {
             return Ok(());
         } else {
             q.pending.push_back((payload.clone(), position.clone()));
@@ -340,6 +474,102 @@ fn set_dnd(app: AppHandle, dnd: State<'_, DndState>, enabled: bool) -> Result<()
 #[tauri::command]
 fn set_close_to_tray(flag: State<'_, CloseToTrayState>, enabled: bool) -> Result<(), String> {
     flag.0.store(enabled, Ordering::Relaxed);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_max_queue(
+    app: AppHandle,
+    max_queue: State<'_, MaxQueueState>,
+    queue_state: State<'_, OverlayQueueState>,
+    limit: usize,
+) -> Result<(), String> {
+    let clamped = limit.clamp(1, 50);
+    max_queue.0.store(clamped, Ordering::Relaxed);
+    let max_pending = clamped.saturating_sub(1);
+    let updated_len = {
+        let mut q = queue_state.0.lock().map_err(|_| "Queue lock failed")?;
+        if q.pending.len() > max_pending {
+            q.pending.truncate(max_pending);
+            Some(q.pending.len())
+        } else {
+            None
+        }
+    };
+    if let Some(len) = updated_len {
+        if let Some(overlay) = app.get_webview_window("overlay") {
+            let _ = overlay.emit("snipe:queue-updated", len);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_overlay_volume(
+    app: AppHandle,
+    queue_state: State<'_, OverlayQueueState>,
+    volume: f32,
+) -> Result<(), String> {
+    let v = volume.clamp(0.0, 1.0);
+    if let Ok(mut q) = queue_state.0.lock() {
+        if let Some(ref mut cur) = q.current {
+            cur.0.volume = v;
+        }
+        for item in q.pending.iter_mut() {
+            item.0.volume = v;
+        }
+    }
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        let _ = overlay.emit("snipe:volume-changed", v);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_overlay_appearance(
+    app: AppHandle,
+    queue_state: State<'_, OverlayQueueState>,
+    scale: f32,
+    opacity: f32,
+    position: Option<String>,
+) -> Result<(), String> {
+    let s = scale.clamp(0.5, 1.5);
+    let o = opacity.clamp(0.4, 1.0);
+    let active_pos = {
+        let mut q = queue_state.0.lock().map_err(|_| "Queue lock failed")?;
+        let mut cur_pos_out: Option<String> = None;
+        if let Some((ref mut cur_payload, ref mut cur_pos)) = q.current {
+            cur_payload.scale = s;
+            cur_payload.opacity = o;
+            if let Some(ref p) = position {
+                *cur_pos = p.clone();
+            }
+            cur_pos_out = Some(cur_pos.clone());
+        }
+        for item in q.pending.iter_mut() {
+            item.0.scale = s;
+            item.0.opacity = o;
+            if let Some(ref p) = position {
+                item.1 = p.clone();
+            }
+        }
+        cur_pos_out
+    };
+    if let Some(pos) = active_pos {
+        if let Some(overlay) = app.get_webview_window("overlay") {
+            let logical_w = (OVERLAY_W as f64 * s as f64).round();
+            let logical_h = (OVERLAY_H as f64 * s as f64).round();
+            reposition_overlay_no_activate(&overlay, &pos, logical_w, logical_h);
+            let _ = overlay.emit(
+                "snipe:appearance-changed",
+                OverlayAppearanceEvent {
+                    scale: s,
+                    opacity: o,
+                    position: pos,
+                },
+            );
+        }
+    }
     Ok(())
 }
 
@@ -475,6 +705,8 @@ pub fn run() {
         .manage(ClickToCloseState(AtomicBool::new(false)))
         .manage(CloseToTrayState(AtomicBool::new(true)))
         .manage(LangState(Mutex::new("ru".to_string())))
+        .manage(MaxQueueState(AtomicUsize::new(10)))
+        .manage(local_host::LocalHostState::default())
         .manage(ExcludedProcessesState(Mutex::new(Vec::new())))
         .manage(OverlayQueueState(Mutex::new(OverlayQueue::default())))
         .manage(HotkeyState(Mutex::new(ActiveHotkeys::default())))
@@ -515,6 +747,7 @@ pub fn run() {
         )
         .setup(move |app| {
             if let Some(overlay) = app.get_webview_window("overlay") {
+                apply_overlay_no_activate(&overlay);
                 let _ = overlay.set_ignore_cursor_events(true);
                 let _ = overlay.hide();
             }
@@ -532,6 +765,7 @@ pub fn run() {
                             api.prevent_close();
                             let _ = main_handle.hide();
                         } else {
+                            local_host::shutdown_local_host_blocking(&app_handle);
                             app_handle.exit(0);
                         }
                     }
@@ -568,6 +802,7 @@ pub fn run() {
                         clear_queue_and_hide(app);
                     }
                     "quit" => {
+                        local_host::shutdown_local_host_blocking(app);
                         app.exit(0);
                     }
                     _ => {}
@@ -588,6 +823,7 @@ pub fn run() {
             }
 
             let _ = tray_builder.build(app)?;
+            audio_session::start_audio_branding_watcher();
 
             Ok(())
         })
@@ -599,6 +835,9 @@ pub fn run() {
             reset_overlay_state,
             set_dnd,
             set_close_to_tray,
+            set_max_queue,
+            set_overlay_volume,
+            set_overlay_appearance,
             set_tray_lang,
             set_click_to_close,
             update_shortcuts,
@@ -609,7 +848,11 @@ pub fn run() {
             list_active_processes,
             set_excluded_processes,
             updater::check_update,
-            updater::install_update
+            updater::install_update,
+            local_host::get_local_host_status,
+            local_host::start_local_host,
+            local_host::stop_local_host,
+            local_host::open_local_host_data_dir
         ])
         .run(tauri::generate_context!())
         .expect("error while running SNIPE desktop");

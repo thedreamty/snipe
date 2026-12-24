@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
   ArrowDownToLine,
   Check,
@@ -9,6 +9,7 @@ import {
   KeyRound,
   Keyboard,
   Link2,
+  LogOut,
   Monitor,
   MousePointerClick,
   Play,
@@ -16,7 +17,10 @@ import {
   Power,
   RefreshCw,
   RotateCcw,
+  Search,
+  Server,
   Shield,
+  ShieldOff,
   SlidersHorizontal,
   Trash2,
   Users,
@@ -39,11 +43,16 @@ import {
   setDesktopClickToClose,
   setDesktopCloseToTray,
   setDesktopExcludedProcesses,
+  setDesktopMaxQueue,
+  setDesktopOverlayAppearance,
+  setDesktopOverlayVolume,
   setGithubRepo,
   syncDesktopDnd,
   triggerDesktopOverlay,
   updateDesktopShortcuts,
 } from '../lib/platform';
+import { ReleaseNotes } from './ReleaseNotes';
+import { LocalHostPanel } from './LocalHostPanel';
 import type { I18nDict } from '../lib/i18n';
 import type {
   ActiveProcessInfo,
@@ -53,19 +62,39 @@ import type {
   Meme,
   OverlayPosition,
   OverlaySettings,
+  ResolvedLang,
+  ServerProfile,
   UpdateInfo,
   User,
 } from '../types';
 
-type SettingsTab = 'overlay' | 'hotkeys' | 'autodnd' | 'updates' | 'general' | 'invites';
+export type SettingsTab =
+  | 'general'
+  | 'host'
+  | 'updates'
+  | 'overlay'
+  | 'hotkeys'
+  | 'autodnd'
+  | 'privacy'
+  | 'profiles'
+  | 'users'
+  | 'invites';
 type InviteFilter = 'active' | 'used' | 'all';
 
 interface Props {
   t: I18nDict;
+  resolvedLang: ResolvedLang;
   langSetting: LangSetting;
   onLangChange: (next: LangSetting) => void;
   user: User;
   users: User[];
+  onlineIds: Set<string>;
+  onUsersMutated: () => void;
+  profiles: ServerProfile[];
+  activeProfileId: string | null;
+  onSwitchProfile: (profile: ServerProfile) => void;
+  onAddProfile: () => void;
+  onDeleteProfile: (id: string) => void;
   blockedIds: Set<string>;
   onToggleBlock: (userId: string) => void;
   onSetBlocks: (blockedUserIds: string[]) => void;
@@ -73,7 +102,19 @@ interface Props {
   sampleMeme: Meme | null;
   onSettingsChange: (next: OverlaySettings) => void;
   onLogoutAll: () => void;
+  initialTab?: SettingsTab;
+  initialUpdateInfo?: UpdateInfo | null;
+  onUpdateInfoFound?: (info: UpdateInfo) => void;
+  localHostRunning?: boolean;
+  onLocalHostRunningChange?: (running: boolean) => void;
+  onConnectLocalHost?: (url: string, inviteCode?: string | null) => void;
+  onOpenWhatsNew: () => void;
   onClose: () => void;
+}
+
+function sliderStyle(value: number, min: number, max: number): CSSProperties {
+  const pct = max > min ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100)) : 0;
+  return { '--pct': `${pct}%` } as CSSProperties;
 }
 
 const POSITION_SQUARES: { id: OverlayPosition; className: string }[] = [
@@ -105,10 +146,18 @@ function keyEventToCombo(e: KeyboardEvent): string | null {
 
 export function SettingsModal({
   t,
+  resolvedLang,
   langSetting,
   onLangChange,
   user,
   users,
+  onlineIds,
+  onUsersMutated,
+  profiles,
+  activeProfileId,
+  onSwitchProfile,
+  onAddProfile,
+  onDeleteProfile,
   blockedIds,
   onToggleBlock,
   onSetBlocks,
@@ -116,11 +165,18 @@ export function SettingsModal({
   sampleMeme,
   onSettingsChange,
   onLogoutAll,
+  initialTab: initialTabProp,
+  initialUpdateInfo = null,
+  onUpdateInfoFound,
+  localHostRunning = false,
+  onLocalHostRunningChange,
+  onConnectLocalHost,
+  onOpenWhatsNew,
   onClose,
 }: Props) {
   const desktop = isTauri();
-  const initialTab: SettingsTab = desktop ? 'overlay' : 'general';
-  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const defaultTab: SettingsTab = initialTabProp ?? (desktop ? 'overlay' : 'general');
+  const [activeTab, setActiveTab] = useState<SettingsTab>(defaultTab);
 
   // Invites
   const [invites, setInvites] = useState<Invite[]>([]);
@@ -128,6 +184,14 @@ export function SettingsModal({
   const [creatingInvite, setCreatingInvite] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [inviteError, setInviteError] = useState<string | null>(null);
+
+  // Admin user management
+  const [userSearch, setUserSearch] = useState('');
+  const [userActionBusy, setUserActionBusy] = useState<string | null>(null);
+  const [userActionMsg, setUserActionMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
 
   // Desktop options
   const [autostart, setAutostart] = useState(false);
@@ -141,9 +205,9 @@ export function SettingsModal({
   const [loadingApps, setLoadingApps] = useState(false);
 
   // Updater
-  const [appVersion, setAppVersion] = useState('1.0.0');
+  const [appVersion, setAppVersion] = useState('1.1.0');
   const [repoInput, setRepoInput] = useState(getGithubRepo());
-  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(initialUpdateInfo);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
@@ -228,18 +292,130 @@ export function SettingsModal({
     setDesktopExcludedProcesses(nextList).catch(() => {});
   }
 
-  const tabs: { id: SettingsTab; label: string; icon: typeof Monitor }[] = [
+  const tabGroups: {
+    label: string;
+    items: { id: SettingsTab; label: string; icon: typeof Monitor }[];
+  }[] = [
+    {
+      label: t.sgApp,
+      items: [
+        { id: 'general', label: t.stGeneral, icon: SlidersHorizontal },
+        ...(desktop
+          ? [
+              { id: 'host' as SettingsTab, label: t.stSelfHost, icon: Server },
+              { id: 'updates' as SettingsTab, label: t.stUpdates, icon: Download },
+            ]
+          : []),
+      ],
+    },
     ...(desktop
       ? [
-          { id: 'overlay' as SettingsTab, label: t.stOverlay, icon: Monitor },
-          { id: 'hotkeys' as SettingsTab, label: t.stHotkeys, icon: Keyboard },
-          { id: 'autodnd' as SettingsTab, label: t.stAutoDnd, icon: Gamepad2 },
-          { id: 'updates' as SettingsTab, label: t.stUpdates, icon: Download },
+          {
+            label: t.sgOverlay,
+            items: [
+              { id: 'overlay' as SettingsTab, label: t.stOverlay, icon: Monitor },
+              { id: 'hotkeys' as SettingsTab, label: t.stHotkeys, icon: Keyboard },
+              { id: 'autodnd' as SettingsTab, label: t.stAutoDnd, icon: Gamepad2 },
+            ],
+          },
         ]
       : []),
-    { id: 'general', label: t.stGeneral, icon: SlidersHorizontal },
-    ...(user.is_admin ? [{ id: 'invites' as SettingsTab, label: t.stInvites, icon: KeyRound }] : []),
+    {
+      label: t.sgAccount,
+      items: [
+        { id: 'privacy', label: t.stPrivacy, icon: Shield },
+        { id: 'profiles', label: t.stProfiles, icon: Server },
+      ],
+    },
+    ...(user.is_admin
+      ? [
+          {
+            label: t.sgAdmin,
+            items: [
+              { id: 'users' as SettingsTab, label: t.stUsers, icon: Users },
+              { id: 'invites' as SettingsTab, label: t.stInvites, icon: KeyRound },
+            ],
+          },
+        ]
+      : []),
   ];
+
+  const sortedAdminUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    return [...users]
+      .filter((u) => {
+        if (!q) return true;
+        return (
+          u.display_name.toLowerCase().includes(q) ||
+          u.username.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        if (a.is_admin !== b.is_admin) return a.is_admin ? -1 : 1;
+        const ao = onlineIds.has(a.id) ? 1 : 0;
+        const bo = onlineIds.has(b.id) ? 1 : 0;
+        if (ao !== bo) return bo - ao;
+        return a.display_name.localeCompare(b.display_name);
+      });
+  }, [users, onlineIds, userSearch]);
+
+  function flashUserMsg(kind: 'ok' | 'err', text: string) {
+    setUserActionMsg({ kind, text });
+    window.setTimeout(() => {
+      setUserActionMsg((cur) => (cur?.text === text ? null : cur));
+    }, 2600);
+  }
+
+  async function handleAdminToggleAdmin(target: User) {
+    setUserActionBusy(target.id);
+    try {
+      await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_admin: !target.is_admin }),
+      });
+      onUsersMutated();
+      flashUserMsg('ok', t.userUpdated);
+    } catch (err) {
+      flashUserMsg('err', err instanceof Error ? err.message : 'Error');
+    } finally {
+      setUserActionBusy(null);
+    }
+  }
+
+  async function handleAdminKickSessions(target: User) {
+    setUserActionBusy(target.id);
+    try {
+      await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}/revoke-sessions`, {
+        method: 'POST',
+      });
+      onUsersMutated();
+      flashUserMsg('ok', t.sessionsRevoked);
+    } catch (err) {
+      flashUserMsg('err', err instanceof Error ? err.message : 'Error');
+    } finally {
+      setUserActionBusy(null);
+    }
+  }
+
+  async function handleAdminDeleteUser(target: User) {
+    if (confirmDeleteUserId !== target.id) {
+      setConfirmDeleteUserId(target.id);
+      return;
+    }
+    setUserActionBusy(target.id);
+    try {
+      await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}`, {
+        method: 'DELETE',
+      });
+      setConfirmDeleteUserId(null);
+      onUsersMutated();
+      flashUserMsg('ok', t.userDeleted);
+    } catch (err) {
+      flashUserMsg('err', err instanceof Error ? err.message : 'Error');
+    } finally {
+      setUserActionBusy(null);
+    }
+  }
 
   const filteredInvites = useMemo(() => {
     return invites.filter((inv) => {
@@ -264,6 +440,15 @@ export function SettingsModal({
     }
     if (patch.closeToTray !== undefined) {
       setDesktopCloseToTray(patch.closeToTray).catch(() => {});
+    }
+    if (patch.maxQueue !== undefined) {
+      setDesktopMaxQueue(patch.maxQueue).catch(() => {});
+    }
+    if (patch.volume !== undefined) {
+      setDesktopOverlayVolume(patch.volume).catch(() => {});
+    }
+    if (patch.scale !== undefined || patch.opacity !== undefined || patch.position !== undefined) {
+      setDesktopOverlayAppearance(next.scale, next.opacity, next.position).catch(() => {});
     }
   }
 
@@ -347,6 +532,7 @@ export function SettingsModal({
     try {
       const info = await checkDesktopUpdate(repo);
       setUpdateInfo(info);
+      onUpdateInfoFound?.(info);
     } catch (err) {
       setUpdateError(err instanceof Error ? err.message : 'Failed to check updates');
     } finally {
@@ -368,7 +554,7 @@ export function SettingsModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-      <div className="w-full max-w-[720px] h-[560px] max-h-[88vh] flex flex-col bg-[#0A0A0A] border border-[#262626] rounded-xl overflow-hidden">
+      <div className="w-full max-w-[760px] h-[590px] max-h-[88vh] flex flex-col bg-[#0A0A0A] border border-[#262626] rounded-xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#1E1E1E] shrink-0">
           <span className="text-[15px] font-semibold text-white">{t.settings}</span>
@@ -382,39 +568,69 @@ export function SettingsModal({
           </button>
         </div>
 
-        {/* Fixed 2-column body: Left sidebar + Right scrolling pane */}
+        {/* Fixed 2-column body: Grouped sidebar + Right scrolling pane */}
         <div className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden">
-          <nav className="sm:w-48 shrink-0 bg-[#050505] border-b sm:border-b-0 sm:border-r border-[#1A1A1A] p-2.5 sm:p-3 flex sm:flex-col gap-1 overflow-x-auto sm:overflow-y-auto">
-            {tabs.map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`h-10 px-3 rounded-lg text-[13px] font-medium shrink-0 flex items-center justify-between gap-2 transition-all duration-75 ${
-                    active
-                      ? 'bg-white text-black font-semibold'
-                      : 'text-[#888888] hover:text-white hover:bg-[#141414]'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-2.5 min-w-0">
-                    <Icon className="w-4 h-4 shrink-0" strokeWidth={2.2} />
-                    <span className="truncate">{tab.label}</span>
-                  </span>
-                  {tab.id === 'invites' && activeCount > 0 && (
-                    <span
-                      className={`text-[11px] font-mono-ui px-1.5 py-0.5 rounded shrink-0 leading-none ${
-                        active ? 'bg-black/15 text-black' : 'bg-[#1A1A1A] text-[#AAAAAA]'
+          <nav className="sm:w-52 shrink-0 bg-[#050505] border-b sm:border-b-0 sm:border-r border-[#1A1A1A] p-2.5 sm:p-3 flex sm:flex-col gap-3 sm:gap-3.5 overflow-x-auto sm:overflow-y-auto">
+            {tabGroups.map((group) => (
+              <div key={group.label} className="flex sm:flex-col gap-1 shrink-0">
+                <div className="hidden sm:block text-[10px] font-mono-ui uppercase tracking-[0.14em] text-[#555555] px-2.5 pb-0.5">
+                  {group.label}
+                </div>
+                {group.items.map((tab) => {
+                  const Icon = tab.icon;
+                  const active = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`h-9 px-2.5 rounded-lg text-[13px] font-medium shrink-0 flex items-center justify-between gap-2 transition-all duration-75 ${
+                        active
+                          ? 'bg-white text-black font-semibold'
+                          : 'text-[#888888] hover:text-white hover:bg-[#141414]'
                       }`}
                     >
-                      {activeCount}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+                      <span className="inline-flex items-center gap-2.5 min-w-0">
+                        <Icon className="w-4 h-4 shrink-0" strokeWidth={2.2} />
+                        <span className="truncate">{tab.label}</span>
+                      </span>
+                      {tab.id === 'host' && localHostRunning && (
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            active ? 'bg-black' : 'bg-white'
+                          }`}
+                        />
+                      )}
+                      {tab.id === 'updates' && updateInfo?.updateAvailable && (
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            active ? 'bg-black' : 'bg-white'
+                          }`}
+                        />
+                      )}
+                      {tab.id === 'users' && users.length > 0 && (
+                        <span
+                          className={`text-[11px] font-mono-ui px-1.5 py-0.5 rounded shrink-0 leading-none ${
+                            active ? 'bg-black/15 text-black' : 'bg-[#1A1A1A] text-[#AAAAAA]'
+                          }`}
+                        >
+                          {users.length}
+                        </span>
+                      )}
+                      {tab.id === 'invites' && activeCount > 0 && (
+                        <span
+                          className={`text-[11px] font-mono-ui px-1.5 py-0.5 rounded shrink-0 leading-none ${
+                            active ? 'bg-black/15 text-black' : 'bg-[#1A1A1A] text-[#AAAAAA]'
+                          }`}
+                        >
+                          {activeCount}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
           </nav>
 
           {/* Tab body */}
@@ -475,97 +691,129 @@ export function SettingsModal({
                 })}
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-[13px]">
-                    <span className="text-[#DDDDDD]">{t.scale}</span>
-                    <span className="font-mono-ui text-white">
-                      {Math.round(settings.scale * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.5}
-                    max={1.5}
-                    step={0.05}
-                    value={settings.scale}
-                    onChange={(e) => update({ scale: parseFloat(e.target.value) })}
-                    className="w-full accent-white h-2"
-                  />
+              <div className="bg-black border border-[#1E1E1E] rounded-xl p-4 space-y-3.5">
+                <div className="text-[11px] font-mono-ui uppercase tracking-wider text-[#777777]">
+                  {t.appearanceSection}
                 </div>
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-[13px]">
-                    <span className="text-[#DDDDDD]">{t.opacity}</span>
-                    <span className="font-mono-ui text-white">
-                      {Math.round(settings.opacity * 100)}%
-                    </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-4">
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-[13px]">
+                      <span className="text-[#DDDDDD] truncate">{t.scale}</span>
+                      <span className="font-mono-ui tabular-nums text-[12px] text-white bg-[#111111] border border-[#262626] rounded px-1.5 py-0.5 shrink-0">
+                        {Math.round(settings.scale * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={1.5}
+                      step={0.05}
+                      value={settings.scale}
+                      style={sliderStyle(settings.scale, 0.5, 1.5)}
+                      onChange={(e) => update({ scale: parseFloat(e.target.value) })}
+                      className="snipe-slider"
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={0.4}
-                    max={1.0}
-                    step={0.05}
-                    value={settings.opacity}
-                    onChange={(e) => update({ opacity: parseFloat(e.target.value) })}
-                    className="w-full accent-white h-2"
-                  />
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-[13px]">
+                      <span className="text-[#DDDDDD] truncate">{t.opacity}</span>
+                      <span className="font-mono-ui tabular-nums text-[12px] text-white bg-[#111111] border border-[#262626] rounded px-1.5 py-0.5 shrink-0">
+                        {Math.round(settings.opacity * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.4}
+                      max={1.0}
+                      step={0.05}
+                      value={settings.opacity}
+                      style={sliderStyle(settings.opacity, 0.4, 1.0)}
+                      onChange={(e) => update({ opacity: parseFloat(e.target.value) })}
+                      className="snipe-slider"
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-[13px]">
-                  <span className="text-[#DDDDDD]">{t.maxVolume}</span>
-                  <span className="font-mono-ui text-white">
-                    {Math.round(settings.volume * 100)}%
-                  </span>
+              <div className="bg-black border border-[#1E1E1E] rounded-xl p-4 space-y-3.5">
+                <div className="text-[11px] font-mono-ui uppercase tracking-wider text-[#777777]">
+                  {t.playbackSection}
                 </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={settings.volume}
-                  onChange={(e) => update({ volume: parseFloat(e.target.value) })}
-                  className="w-full accent-white h-2"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-[13px]">
-                    <span className="text-[#DDDDDD]">{t.imageDuration}</span>
-                    <span className="font-mono-ui text-white">
-                      {Math.round(settings.imageDurationMs / 1000)}s
-                    </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-4">
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-[13px]">
+                      <span className="text-[#DDDDDD] truncate">{t.maxVolume}</span>
+                      <span className="font-mono-ui tabular-nums text-[12px] text-white bg-[#111111] border border-[#262626] rounded px-1.5 py-0.5 shrink-0">
+                        {Math.round(settings.volume * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={settings.volume}
+                      style={sliderStyle(settings.volume, 0, 1)}
+                      onChange={(e) => update({ volume: parseFloat(e.target.value) })}
+                      className="snipe-slider"
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={3000}
-                    max={15000}
-                    step={1000}
-                    value={settings.imageDurationMs}
-                    onChange={(e) =>
-                      update({ imageDurationMs: parseInt(e.target.value, 10) })
-                    }
-                    className="w-full accent-white h-2"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-[13px]">
-                    <span className="text-[#DDDDDD]">{t.cooldown}</span>
-                    <span className="font-mono-ui text-white">
-                      {settings.cooldownSec === 0 ? t.queueAll : `${settings.cooldownSec}s`}
-                    </span>
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-[13px]">
+                      <span className="text-[#DDDDDD] truncate">{t.imageDuration}</span>
+                      <span className="font-mono-ui tabular-nums text-[12px] text-white bg-[#111111] border border-[#262626] rounded px-1.5 py-0.5 shrink-0">
+                        {Math.round(settings.imageDurationMs / 1000)}s
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={3000}
+                      max={15000}
+                      step={1000}
+                      value={settings.imageDurationMs}
+                      style={sliderStyle(settings.imageDurationMs, 3000, 15000)}
+                      onChange={(e) =>
+                        update({ imageDurationMs: parseInt(e.target.value, 10) })
+                      }
+                      className="snipe-slider"
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={60}
-                    step={1}
-                    value={settings.cooldownSec}
-                    onChange={(e) => update({ cooldownSec: parseInt(e.target.value, 10) })}
-                    className="w-full accent-white h-2"
-                  />
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-[13px]">
+                      <span className="text-[#DDDDDD] truncate">{t.cooldown}</span>
+                      <span className="font-mono-ui tabular-nums text-[12px] text-white bg-[#111111] border border-[#262626] rounded px-1.5 py-0.5 shrink-0">
+                        {settings.cooldownSec === 0 ? t.queueAll : `${settings.cooldownSec}s`}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={60}
+                      step={1}
+                      value={settings.cooldownSec}
+                      style={sliderStyle(settings.cooldownSec, 0, 60)}
+                      onChange={(e) => update({ cooldownSec: parseInt(e.target.value, 10) })}
+                      className="snipe-slider"
+                    />
+                  </div>
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-[13px]">
+                      <span className="text-[#DDDDDD] truncate">{t.maxQueue}</span>
+                      <span className="font-mono-ui tabular-nums text-[12px] text-white bg-[#111111] border border-[#262626] rounded px-1.5 py-0.5 shrink-0">
+                        {settings.maxQueue === 1 ? `1 (${t.noQueue})` : settings.maxQueue}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={30}
+                      step={1}
+                      value={settings.maxQueue}
+                      style={sliderStyle(settings.maxQueue, 1, 30)}
+                      onChange={(e) => update({ maxQueue: parseInt(e.target.value, 10) })}
+                      className="snipe-slider"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -784,11 +1032,28 @@ export function SettingsModal({
             </div>
           )}
 
+          {activeTab === 'host' && desktop && (
+            <LocalHostPanel
+              t={t}
+              onStatusChange={(st) => onLocalHostRunningChange?.(st.running)}
+              onConnectLocal={onConnectLocalHost}
+            />
+          )}
+
           {activeTab === 'updates' && desktop && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between py-3 px-4 bg-black border border-[#1E1E1E] rounded-lg">
-                <span className="text-[13px] text-[#AAAAAA]">{t.currentVersion}</span>
-                <span className="text-[13px] font-mono-ui text-white">v{appVersion}</span>
+              <div className="flex items-center justify-between py-3 px-4 bg-black border border-[#1E1E1E] rounded-lg gap-3">
+                <div className="flex items-center gap-3">
+                  <span className="text-[13px] text-[#AAAAAA]">{t.currentVersion}</span>
+                  <span className="text-[13px] font-mono-ui text-white">v{appVersion}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenWhatsNew}
+                  className="h-7 px-3 rounded-md border border-[#2A2A2A] hover:border-[#555555] text-[11px] font-mono-ui text-[#DDDDDD] hover:text-white transition-all duration-75"
+                >
+                  {t.whatsNew}
+                </button>
               </div>
 
               <div>
@@ -837,9 +1102,9 @@ export function SettingsModal({
                   </div>
 
                   {updateInfo.releaseNotes && (
-                    <pre className="text-[12px] text-[#AAAAAA] whitespace-pre-wrap max-h-36 overflow-y-auto font-sans">
-                      {updateInfo.releaseNotes}
-                    </pre>
+                    <div className="max-h-44 overflow-y-auto pr-1 pt-2 border-t border-[#1E1E1E]">
+                      <ReleaseNotes markdown={updateInfo.releaseNotes} lang={resolvedLang} />
+                    </div>
                   )}
 
                   {updateInfo.updateAvailable &&
@@ -892,79 +1157,11 @@ export function SettingsModal({
                 </div>
               </div>
 
-              <div className="pt-5 border-t border-[#1E1E1E] space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-[12px] font-mono-ui uppercase tracking-wider text-[#888888]">
-                    <Users className="w-4 h-4" strokeWidth={2.2} />
-                    <span>{t.receiveFrom}</span>
-                  </div>
-                  {users.filter((u) => u.id !== user.id).length > 0 && (
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onSetBlocks([])}
-                        className="h-7 px-2.5 rounded-md border border-[#2A2A2A] hover:border-[#555555] text-[11px] font-mono-ui text-[#DDDDDD] hover:text-white transition-all duration-75"
-                      >
-                        {t.enableAll}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onSetBlocks(users.filter((u) => u.id !== user.id).map((u) => u.id))
-                        }
-                        className="h-7 px-2.5 rounded-md border border-[#2A2A2A] hover:border-[#555555] text-[11px] font-mono-ui text-[#AAAAAA] hover:text-white transition-all duration-75"
-                      >
-                        {t.disableAll}
-                      </button>
-                    </div>
-                  )}
-                </div>
-                <div className="text-[12px] text-[#777777]">{t.receiveFromHint}</div>
-                {users.filter((u) => u.id !== user.id).length === 0 ? (
-                  <div className="text-[13px] text-[#666666] py-4 text-center border border-[#1E1E1E] rounded-lg bg-black">
-                    {t.noFriendsYet}
-                  </div>
-                ) : (
-                  <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
-                    {users
-                      .filter((u) => u.id !== user.id)
-                      .map((u) => {
-                        const allowed = !blockedIds.has(u.id);
-                        return (
-                          <button
-                            key={u.id}
-                            type="button"
-                            onClick={() => onToggleBlock(u.id)}
-                            className="w-full flex items-center justify-between gap-3 px-4 py-2.5 bg-black border border-[#1E1E1E] hover:border-[#3A3A3A] rounded-lg text-left transition-colors duration-75"
-                          >
-                            <div className="min-w-0">
-                              <span className="text-[13px] font-medium text-white truncate block">
-                                {u.display_name}
-                              </span>
-                              <span className="text-[11px] font-mono-ui text-[#666666]">
-                                @{u.username}
-                              </span>
-                            </div>
-                            <span
-                              className={`w-10 h-5 rounded-full p-0.5 transition-colors duration-75 flex items-center shrink-0 ${
-                                allowed ? 'bg-white justify-end' : 'bg-[#222222] justify-start'
-                              }`}
-                            >
-                              <span
-                                className={`w-4 h-4 rounded-full ${
-                                  allowed ? 'bg-black' : 'bg-[#888888]'
-                                }`}
-                              />
-                            </span>
-                          </button>
-                        );
-                      })}
-                  </div>
-                )}
-              </div>
-
               {desktop && (
                 <div className="pt-5 border-t border-[#1E1E1E] space-y-2.5">
+                  <div className="text-[12px] font-mono-ui uppercase tracking-wider text-[#888888] mb-1">
+                    {t.systemBehavior}
+                  </div>
                   <button
                     type="button"
                     onClick={() => update({ closeToTray: !settings.closeToTray })}
@@ -1014,6 +1211,81 @@ export function SettingsModal({
                   </button>
                 </div>
               )}
+            </div>
+          )}
+
+          {activeTab === 'privacy' && (
+            <div className="space-y-6">
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[12px] font-mono-ui uppercase tracking-wider text-[#888888]">
+                    <Users className="w-4 h-4" strokeWidth={2.2} />
+                    <span>{t.receiveFrom}</span>
+                  </div>
+                  {users.filter((u) => u.id !== user.id).length > 0 && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onSetBlocks([])}
+                        className="h-7 px-2.5 rounded-md border border-[#2A2A2A] hover:border-[#555555] text-[11px] font-mono-ui text-[#DDDDDD] hover:text-white transition-all duration-75"
+                      >
+                        {t.enableAll}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSetBlocks(users.filter((u) => u.id !== user.id).map((u) => u.id))
+                        }
+                        className="h-7 px-2.5 rounded-md border border-[#2A2A2A] hover:border-[#555555] text-[11px] font-mono-ui text-[#AAAAAA] hover:text-white transition-all duration-75"
+                      >
+                        {t.disableAll}
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div className="text-[12px] text-[#777777]">{t.receiveFromHint}</div>
+                {users.filter((u) => u.id !== user.id).length === 0 ? (
+                  <div className="text-[13px] text-[#666666] py-4 text-center border border-[#1E1E1E] rounded-lg bg-black">
+                    {t.noFriendsYet}
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                    {users
+                      .filter((u) => u.id !== user.id)
+                      .map((u) => {
+                        const allowed = !blockedIds.has(u.id);
+                        return (
+                          <button
+                            key={u.id}
+                            type="button"
+                            onClick={() => onToggleBlock(u.id)}
+                            className="w-full flex items-center justify-between gap-3 px-4 py-2.5 bg-black border border-[#1E1E1E] hover:border-[#3A3A3A] rounded-lg text-left transition-colors duration-75"
+                          >
+                            <div className="min-w-0">
+                              <span className="text-[13px] font-medium text-white truncate block">
+                                {u.display_name}
+                              </span>
+                              <span className="text-[11px] font-mono-ui text-[#666666]">
+                                @{u.username}
+                              </span>
+                            </div>
+                            <span
+                              className={`w-10 h-5 rounded-full p-0.5 transition-colors duration-75 flex items-center shrink-0 ${
+                                allowed ? 'bg-white justify-end' : 'bg-[#222222] justify-start'
+                              }`}
+                            >
+                              <span
+                                className={`w-4 h-4 rounded-full ${
+                                  allowed ? 'bg-black' : 'bg-[#888888]'
+                                }`}
+                              />
+                            </span>
+                          </button>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
 
               <div className="pt-5 border-t border-[#1E1E1E] space-y-3">
                 <div className="flex items-center gap-2 text-[12px] font-mono-ui uppercase tracking-wider text-[#888888]">
@@ -1033,6 +1305,208 @@ export function SettingsModal({
                     {t.signOut}
                   </button>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'profiles' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[12px] font-mono-ui uppercase tracking-wider text-[#888888]">
+                  <Server className="w-4 h-4" strokeWidth={2.2} />
+                  <span>{t.profiles}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onAddProfile}
+                  className="h-8 px-3 rounded-lg bg-white hover:bg-[#E5E5E5] text-black text-[12px] font-semibold inline-flex items-center gap-1.5 transition-all duration-75"
+                >
+                  <Plus className="w-3.5 h-3.5" strokeWidth={2.4} />
+                  <span>{t.addProfile}</span>
+                </button>
+              </div>
+              <div className="text-[12px] text-[#777777]">{t.profilesHint}</div>
+              <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
+                {profiles.map((p) => {
+                  const isActive = p.id === activeProfileId;
+                  return (
+                    <div
+                      key={p.id}
+                      className={`flex items-center gap-2 px-4 py-3 rounded-lg border bg-black transition-colors duration-75 ${
+                        isActive ? 'border-white' : 'border-[#1E1E1E] hover:border-[#3A3A3A]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!isActive) onSwitchProfile(p);
+                        }}
+                        className="flex-1 min-w-0 text-left"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-[13px] font-medium text-white truncate">
+                            {p.displayName}
+                          </span>
+                          <span className="text-[11px] font-mono-ui text-[#666666] truncate">
+                            @{p.username}
+                          </span>
+                          {isActive && (
+                            <span className="text-[10px] font-mono-ui uppercase px-1.5 py-0.5 rounded bg-white text-black font-semibold shrink-0">
+                              {t.activeProfile}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] font-mono-ui text-[#777777] truncate mt-0.5">
+                          {p.label}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteProfile(p.id)}
+                        className="h-8 w-8 rounded-lg border border-[#262626] hover:border-[#3B1515] text-[#666666] hover:text-[#FF5F5F] flex items-center justify-center shrink-0 transition-colors duration-75"
+                        aria-label={t.delete}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={2.2} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'users' && user.is_admin && (
+            <div className="space-y-4">
+              <div>
+                <div className="flex items-center gap-2 text-[12px] font-mono-ui uppercase tracking-wider text-[#888888]">
+                  <Users className="w-4 h-4" strokeWidth={2.2} />
+                  <span>{t.manageUsers}</span>
+                </div>
+                <div className="text-[12px] text-[#777777] mt-1">{t.manageUsersHint}</div>
+              </div>
+
+              {users.length > 6 && (
+                <div className="relative">
+                  <Search
+                    className="w-4 h-4 text-[#666666] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    strokeWidth={2.2}
+                  />
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder={t.searchUsers}
+                    className="w-full h-9 pl-9 pr-3 bg-black border border-[#262626] focus:border-[#555555] rounded-lg text-[13px] text-white outline-none"
+                  />
+                </div>
+              )}
+
+              {userActionMsg && (
+                <div
+                  className={`text-[12px] px-3.5 py-2 rounded-lg border ${
+                    userActionMsg.kind === 'err'
+                      ? 'text-[#FF5F5F] bg-[#1A0909] border-[#3B1515]'
+                      : 'text-white bg-[#141414] border-[#333333]'
+                  }`}
+                >
+                  {userActionMsg.text}
+                </div>
+              )}
+
+              <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+                {sortedAdminUsers.map((u) => {
+                  const isSelf = u.id === user.id;
+                  const isOnline = onlineIds.has(u.id);
+                  const busy = userActionBusy === u.id;
+                  const confirming = confirmDeleteUserId === u.id;
+                  return (
+                    <div
+                      key={u.id}
+                      className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-black border border-[#1E1E1E] rounded-lg"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            isOnline ? 'bg-white' : 'bg-[#3A3A3A]'
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-[13px] font-medium text-white truncate">
+                              {u.display_name}
+                            </span>
+                            {u.is_admin && (
+                              <span className="text-[10px] font-mono-ui uppercase px-1.5 py-0.5 rounded bg-white text-black font-semibold shrink-0 leading-none">
+                                {t.adminBadge}
+                              </span>
+                            )}
+                            {isSelf && (
+                              <span className="text-[10px] font-mono-ui uppercase px-1.5 py-0.5 rounded bg-[#1A1A1A] border border-[#333333] text-[#AAAAAA] shrink-0 leading-none">
+                                {t.youBadge}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] font-mono-ui text-[#666666] truncate">
+                            @{u.username}
+                          </div>
+                        </div>
+                      </div>
+
+                      {!isSelf && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleAdminToggleAdmin(u)}
+                            title={u.is_admin ? t.revokeAdmin : t.grantAdmin}
+                            aria-label={u.is_admin ? t.revokeAdmin : t.grantAdmin}
+                            className={`h-8 w-8 rounded-lg border flex items-center justify-center transition-all duration-75 disabled:opacity-40 ${
+                              u.is_admin
+                                ? 'bg-white text-black border-white hover:bg-[#E5E5E5]'
+                                : 'border-[#262626] text-[#999999] hover:text-white hover:border-[#4A4A4A]'
+                            }`}
+                          >
+                            {u.is_admin ? (
+                              <ShieldOff className="w-3.5 h-3.5" strokeWidth={2.2} />
+                            ) : (
+                              <Shield className="w-3.5 h-3.5" strokeWidth={2.2} />
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleAdminKickSessions(u)}
+                            title={t.kickSessions}
+                            aria-label={t.kickSessions}
+                            className="h-8 w-8 rounded-lg border border-[#262626] text-[#999999] hover:text-white hover:border-[#4A4A4A] flex items-center justify-center transition-all duration-75 disabled:opacity-40"
+                          >
+                            <LogOut className="w-3.5 h-3.5" strokeWidth={2.2} />
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleAdminDeleteUser(u)}
+                            title={confirming ? t.confirmDelete : t.delete}
+                            aria-label={t.delete}
+                            className={`h-8 rounded-lg border flex items-center justify-center transition-all duration-75 disabled:opacity-40 ${
+                              confirming
+                                ? 'px-2.5 bg-[#2A1010] border-[#FF5F5F] text-[#FF5F5F] text-[11px] font-mono-ui font-semibold'
+                                : 'w-8 border-[#262626] text-[#666666] hover:text-[#FF5F5F] hover:border-[#3B1515]'
+                            }`}
+                          >
+                            {confirming ? (
+                              <span>{t.confirmDelete}</span>
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" strokeWidth={2.2} />
+                            )}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Copy, Minus, Square, X } from 'lucide-react';
+import { Copy, Download, Minus, Square, X } from 'lucide-react';
 import { SnipeLogo } from './SnipeLogo';
 import { isTauri, openGithubRepo } from '../lib/platform';
 
 interface Props {
   wsConnected?: boolean;
   showStatus?: boolean;
+  updateVersion?: string | null;
+  updateLabel?: string;
+  updateTitle?: string;
+  onOpenUpdate?: () => void;
 }
 
 export function GithubIcon({ className = 'w-4 h-4' }: { className?: string }) {
@@ -16,7 +20,14 @@ export function GithubIcon({ className = 'w-4 h-4' }: { className?: string }) {
   );
 }
 
-export function TitleBar({ wsConnected = false, showStatus = false }: Props) {
+export function TitleBar({
+  wsConnected = false,
+  showStatus = false,
+  updateVersion = null,
+  updateLabel = 'Update v',
+  updateTitle = 'New version available — click to update',
+  onOpenUpdate,
+}: Props) {
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -82,6 +93,20 @@ export function TitleBar({ wsConnected = false, showStatus = false }: Props) {
       </div>
 
       <div className="flex items-center h-full">
+        {updateVersion && onOpenUpdate && (
+          <button
+            type="button"
+            onClick={onOpenUpdate}
+            title={updateTitle}
+            className="h-7 px-2.5 mr-2 rounded-full bg-white text-black hover:bg-[#E5E5E5] active:scale-[0.98] text-[11px] font-mono-ui font-semibold inline-flex items-center gap-1.5 transition-all duration-75 shrink-0"
+          >
+            <Download className="w-3 h-3" strokeWidth={2.5} />
+            <span>
+              {updateLabel}
+              {updateVersion}
+            </span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => openGithubRepo().catch(() => {})}

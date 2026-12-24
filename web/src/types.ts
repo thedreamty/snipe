@@ -146,11 +146,42 @@ export interface ActiveProcessInfo {
   windowTitle: string;
 }
 
+export interface ServerProfile {
+  id: string;
+  label: string;
+  serverUrl: string;
+  token: string;
+  userId: string;
+  username: string;
+  displayName: string;
+}
+
+export interface HostAddress {
+  label: string;
+  url: string;
+}
+
+export interface LocalHostStatus {
+  running: boolean;
+  port: number;
+  localUrl: string;
+  addresses: HostAddress[];
+  bootstrapInvite: string | null;
+  dataDir: string;
+}
+
+export interface LocalHostConfig {
+  port: number;
+  maxUploadMb: number;
+  autoStart: boolean;
+}
+
 export interface OverlaySettings {
   position: OverlayPosition;
   volume: number;
   imageDurationMs: number;
   cooldownSec: number;
+  maxQueue: number;
   scale: number;
   opacity: number;
   dnd: boolean;
@@ -184,4 +215,5 @@ export type WsEvent =
   | { event: 'snipe'; delivery: Delivery }
   | { event: 'memes_updated' }
   | { event: 'rooms_updated' }
-  | { event: 'collections_updated' };
+  | { event: 'collections_updated' }
+  | { event: 'users_updated' };

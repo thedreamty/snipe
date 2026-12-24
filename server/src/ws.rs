@@ -20,7 +20,13 @@ use uuid::Uuid;
 
 use crate::{auth::get_user_by_token, models::WsEvent, AppState};
 
-type ConnMap = HashMap<String, Vec<(String, mpsc::UnboundedSender<String>)>>;
+struct WsConn {
+    id: String,
+    is_desktop: bool,
+    tx: mpsc::UnboundedSender<String>,
+}
+
+type ConnMap = HashMap<String, Vec<WsConn>>;
 
 #[derive(Clone, Default)]
 pub struct WsHub {
@@ -65,16 +71,24 @@ impl WsHub {
         ids
     }
 
-    pub async fn register(&self, user_id: &str) -> (String, mpsc::UnboundedReceiver<String>) {
+    pub async fn register(&self, user_id: &str, is_desktop: bool) -> (String, mpsc::UnboundedReceiver<String>) {
         let conn_id = Uuid::new_v4().to_string();
         let (tx, rx) = mpsc::unbounded_channel();
         {
             let mut map = self.connections.write().await;
             let list = map.entry(user_id.to_string()).or_default();
             while list.len() >= 6 {
-                list.remove(0);
+                let evict_idx = list
+                    .iter()
+                    .position(|c| !c.is_desktop)
+                    .unwrap_or(0);
+                list.remove(evict_idx);
             }
-            list.push((conn_id.clone(), tx));
+            list.push(WsConn {
+                id: conn_id.clone(),
+                is_desktop,
+                tx,
+            });
         }
         self.broadcast_presence().await;
         (conn_id, rx)
@@ -84,7 +98,7 @@ impl WsHub {
         {
             let mut map = self.connections.write().await;
             if let Some(list) = map.get_mut(user_id) {
-                list.retain(|(id, _)| id != conn_id);
+                list.retain(|c| c.id != conn_id);
                 if list.is_empty() {
                     map.remove(user_id);
                 }
@@ -93,16 +107,30 @@ impl WsHub {
         self.broadcast_presence().await;
     }
 
+    pub async fn disconnect_user(&self, user_id: &str) {
+        {
+            let mut map = self.connections.write().await;
+            map.remove(user_id);
+        }
+        self.broadcast_presence().await;
+    }
+
     pub async fn online_user_ids(&self) -> Vec<String> {
         let map = self.connections.read().await;
-        let mut ids: Vec<String> = map.keys().cloned().collect();
+        let mut ids: Vec<String> = map
+            .iter()
+            .filter(|(_, conns)| conns.iter().any(|c| c.is_desktop))
+            .map(|(uid, _)| uid.clone())
+            .collect();
         ids.sort();
         ids
     }
 
     pub async fn is_online(&self, user_id: &str) -> bool {
         let map = self.connections.read().await;
-        map.contains_key(user_id)
+        map.get(user_id)
+            .map(|conns| conns.iter().any(|c| c.is_desktop))
+            .unwrap_or(false)
     }
 
     pub async fn broadcast_presence(&self) {
@@ -136,8 +164,8 @@ impl WsHub {
             return 0;
         };
         let mut delivered = 0usize;
-        for (_, tx) in conns {
-            if tx.send(payload.clone()).is_ok() {
+        for conn in conns {
+            if conn.tx.send(payload.clone()).is_ok() && conn.is_desktop {
                 delivered += 1;
             }
         }
@@ -160,13 +188,13 @@ impl WsHub {
             if skip_dnd && dnd.contains(uid) {
                 continue;
             }
-            let mut any = false;
-            for (_, tx) in conns {
-                if tx.send(payload.to_string()).is_ok() {
-                    any = true;
+            let mut any_desktop = false;
+            for conn in conns {
+                if conn.tx.send(payload.to_string()).is_ok() && conn.is_desktop {
+                    any_desktop = true;
                 }
             }
-            if any {
+            if any_desktop {
                 delivered_users += 1;
             }
         }
@@ -190,6 +218,7 @@ impl WsHub {
 #[derive(Debug, Deserialize)]
 pub struct WsQuery {
     pub token: Option<String>,
+    pub client: Option<String>,
 }
 
 pub async fn ws_handler(
@@ -205,6 +234,8 @@ pub async fn ws_handler(
             .into_response();
     };
 
+    let is_desktop = query.client.as_deref() == Some("desktop");
+
     let user = match get_user_by_token(&state.db, &token).await {
         Ok(Some(u)) => u,
         _ => {
@@ -217,12 +248,12 @@ pub async fn ws_handler(
     };
 
     ws.max_message_size(16 * 1024)
-        .on_upgrade(move |socket| handle_socket(socket, state, user.id))
+        .on_upgrade(move |socket| handle_socket(socket, state, user.id, is_desktop))
         .into_response()
 }
 
-async fn handle_socket(socket: WebSocket, state: AppState, user_id: String) {
-    let (conn_id, mut rx) = state.hub.register(&user_id).await;
+async fn handle_socket(socket: WebSocket, state: AppState, user_id: String, is_desktop: bool) {
+    let (conn_id, mut rx) = state.hub.register(&user_id, is_desktop).await;
     let (mut sender, mut receiver) = socket.split();
 
     let mut send_task = tokio::spawn(async move {

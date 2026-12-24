@@ -18,8 +18,8 @@ use uuid::Uuid;
 use crate::{
     db::generate_invite_code,
     models::{
-        BlockUserRequest, InviteRow, LoginRequest, RegisterRequest, SetBlocksRequest,
-        SetDndRequest, UserRow,
+        AdminUpdateUserRequest, BlockUserRequest, InviteRow, LoginRequest, RegisterRequest,
+        SetBlocksRequest, SetDndRequest, UserRow, WsEvent,
     },
     security::{extract_client_ip, sanitize_text},
     AppState,
@@ -131,6 +131,17 @@ fn verify_password(password: &str, hash: &str) -> bool {
     Argon2::default()
         .verify_password(password.as_bytes(), &parsed)
         .is_ok()
+}
+
+pub async fn setup_status(State(state): State<AppState>) -> impl IntoResponse {
+    let user_count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
+        .fetch_one(&state.db)
+        .await
+        .unwrap_or((1,));
+    (
+        StatusCode::OK,
+        Json(json!({ "needs_setup": user_count.0 == 0 })),
+    )
 }
 
 pub async fn register(
@@ -271,18 +282,26 @@ pub async fn register(
         );
     }
 
-    if sqlx::query("UPDATE invites SET used_by = ?, used_at = ? WHERE code = ?")
+    match sqlx::query("UPDATE invites SET used_by = ?, used_at = ? WHERE code = ? AND used_by IS NULL")
         .bind(&user_id)
         .bind(&now)
         .bind(&invite_code)
         .execute(&mut *tx)
         .await
-        .is_err()
     {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": "Failed to consume invite" })),
-        );
+        Ok(res) if res.rows_affected() == 1 => {}
+        Ok(_) => {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "error": "Invite code has already been used" })),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "Failed to consume invite" })),
+            )
+        }
     }
 
     let token = generate_session_token();
@@ -309,6 +328,8 @@ pub async fn register(
             Json(json!({ "error": "Database commit failed" })),
         );
     }
+
+    state.hub.broadcast_global(&WsEvent::UsersUpdated).await;
 
     let user = UserRow {
         id: user_id,
@@ -451,6 +472,254 @@ pub async fn logout_all(State(state): State<AppState>, headers: HeaderMap) -> im
         .bind(&user.id)
         .execute(&state.db)
         .await;
+
+    (StatusCode::OK, Json(json!({ "ok": true })))
+}
+
+pub async fn admin_update_user(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(target_id): Path<String>,
+    Json(req): Json<AdminUpdateUserRequest>,
+) -> impl IntoResponse {
+    let (_token, admin) = match require_auth(&state, &headers).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+
+    if admin.is_admin == 0 {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Admin access required" })),
+        );
+    }
+
+    let existing = sqlx::query_as::<_, UserRow>(
+        "SELECT id, username, display_name, password_hash, is_admin, dnd, created_at
+         FROM users WHERE id = ?",
+    )
+    .bind(&target_id)
+    .fetch_optional(&state.db)
+    .await;
+
+    let mut target = match existing {
+        Ok(Some(u)) => u,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": "User not found" })),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "Database error" })),
+            )
+        }
+    };
+
+    if let Some(new_admin) = req.is_admin {
+        if target.id == admin.id && !new_admin {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "Cannot remove your own admin privileges" })),
+            );
+        }
+        if target.is_admin != 0 && !new_admin {
+            let other_admins: (i64,) =
+                sqlx::query_as("SELECT COUNT(*) FROM users WHERE is_admin != 0 AND id != ?")
+                    .bind(&target.id)
+                    .fetch_one(&state.db)
+                    .await
+                    .unwrap_or((0,));
+            if other_admins.0 == 0 {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": "At least one admin must remain" })),
+                );
+            }
+        }
+        target.is_admin = if new_admin { 1 } else { 0 };
+    }
+
+    if let Some(ref raw_name) = req.display_name {
+        let cleaned = sanitize_text(raw_name, 32);
+        if cleaned.chars().count() < 2 {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "Display name must be 2-32 characters" })),
+            );
+        }
+        target.display_name = cleaned;
+    }
+
+    if sqlx::query("UPDATE users SET is_admin = ?, display_name = ? WHERE id = ?")
+        .bind(target.is_admin)
+        .bind(&target.display_name)
+        .bind(&target.id)
+        .execute(&state.db)
+        .await
+        .is_err()
+    {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "Failed to update user" })),
+        );
+    }
+
+    state.hub.broadcast_global(&WsEvent::UsersUpdated).await;
+    let online = state.hub.is_online(&target.id).await;
+    (
+        StatusCode::OK,
+        Json(json!({ "user": target.to_public(Some(online)) })),
+    )
+}
+
+pub async fn admin_revoke_user_sessions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(target_id): Path<String>,
+) -> impl IntoResponse {
+    let (_token, admin) = match require_auth(&state, &headers).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+
+    if admin.is_admin == 0 {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Admin access required" })),
+        );
+    }
+
+    let exists: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM users WHERE id = ?")
+        .bind(&target_id)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten();
+    if exists.is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "User not found" })),
+        );
+    }
+
+    let _ = sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+        .bind(&target_id)
+        .execute(&state.db)
+        .await;
+    state.hub.disconnect_user(&target_id).await;
+
+    (StatusCode::OK, Json(json!({ "ok": true })))
+}
+
+pub async fn admin_delete_user(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(target_id): Path<String>,
+) -> impl IntoResponse {
+    let (_token, admin) = match require_auth(&state, &headers).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+
+    if admin.is_admin == 0 {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Admin access required" })),
+        );
+    }
+
+    if target_id == admin.id {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Cannot delete your own account" })),
+        );
+    }
+
+    let exists: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM users WHERE id = ?")
+        .bind(&target_id)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten();
+    if exists.is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "User not found" })),
+        );
+    }
+
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "Database error" })),
+            )
+        }
+    };
+
+    let steps = [
+        sqlx::query("UPDATE memes SET uploaded_by = ? WHERE uploaded_by = ?")
+            .bind(&admin.id)
+            .bind(&target_id)
+            .execute(&mut *tx)
+            .await,
+        sqlx::query("UPDATE collection_memes SET added_by = ? WHERE added_by = ?")
+            .bind(&admin.id)
+            .bind(&target_id)
+            .execute(&mut *tx)
+            .await,
+        sqlx::query("UPDATE rooms SET created_by = ? WHERE created_by = ?")
+            .bind(&admin.id)
+            .bind(&target_id)
+            .execute(&mut *tx)
+            .await,
+        sqlx::query("DELETE FROM room_invites WHERE invited_by = ?")
+            .bind(&target_id)
+            .execute(&mut *tx)
+            .await,
+        sqlx::query("DELETE FROM deliveries WHERE sender_id = ? OR target_user_id = ?")
+            .bind(&target_id)
+            .bind(&target_id)
+            .execute(&mut *tx)
+            .await,
+        sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+            .bind(&target_id)
+            .execute(&mut *tx)
+            .await,
+        sqlx::query("UPDATE invites SET used_by = NULL WHERE used_by = ?")
+            .bind(&target_id)
+            .execute(&mut *tx)
+            .await,
+        sqlx::query("UPDATE invites SET created_by = NULL WHERE created_by = ?")
+            .bind(&target_id)
+            .execute(&mut *tx)
+            .await,
+        sqlx::query("DELETE FROM users WHERE id = ?")
+            .bind(&target_id)
+            .execute(&mut *tx)
+            .await,
+    ];
+
+    if steps.iter().any(|r| r.is_err()) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "Failed to delete user" })),
+        );
+    }
+
+    if tx.commit().await.is_err() {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "Database commit failed" })),
+        );
+    }
+
+    state.hub.disconnect_user(&target_id).await;
+    state.hub.broadcast_global(&WsEvent::UsersUpdated).await;
 
     (StatusCode::OK, Json(json!({ "ok": true })))
 }

@@ -57,6 +57,7 @@ export function OverlayView() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const playGenRef = useRef(0);
+  const liveVolumeRef = useRef<number | null>(null);
 
   const clearTimers = useCallback(() => {
     if (timerRef.current !== null) {
@@ -106,6 +107,8 @@ export function OverlayView() {
     let unlistenPlay: (() => void) | null = null;
     let unlistenQueue: (() => void) | null = null;
     let unlistenStop: (() => void) | null = null;
+    let unlistenVolume: (() => void) | null = null;
+    let unlistenAppearance: (() => void) | null = null;
 
     async function setupListeners() {
       if (!isTauri()) return;
@@ -116,6 +119,7 @@ export function OverlayView() {
         clearTimers();
         revokeCurrentBlob();
         setProgress(0);
+        liveVolumeRef.current = null;
 
         const { payload: incoming, position: pos, queueLen, clickToClose: ctc } = event.payload;
         setPosition(pos || 'top-right');
@@ -182,6 +186,34 @@ export function OverlayView() {
         setMediaSrc('');
         setProgress(0);
       });
+
+      unlistenVolume = await listen<number>('snipe:volume-changed', (event) => {
+        const v = Math.max(0, Math.min(1, Number(event.payload)));
+        if (!Number.isFinite(v)) return;
+        liveVolumeRef.current = v;
+        if (videoRef.current) videoRef.current.volume = v;
+        if (audioRef.current) audioRef.current.volume = v;
+      });
+
+      unlistenAppearance = await listen<{
+        scale: number;
+        opacity: number;
+        position?: OverlayPosition;
+      }>('snipe:appearance-changed', (event) => {
+        const { scale, opacity, position: pos } = event.payload;
+        if (pos) setPosition(pos);
+        setPayload((prev) =>
+          prev
+            ? {
+                ...prev,
+                scale: Number.isFinite(scale) ? Math.max(0.5, Math.min(1.5, scale)) : prev.scale,
+                opacity: Number.isFinite(opacity)
+                  ? Math.max(0.4, Math.min(1, opacity))
+                  : prev.opacity,
+              }
+            : prev
+        );
+      });
     }
 
     setupListeners();
@@ -193,6 +225,8 @@ export function OverlayView() {
       unlistenPlay?.();
       unlistenQueue?.();
       unlistenStop?.();
+      unlistenVolume?.();
+      unlistenAppearance?.();
       document.documentElement.classList.remove('overlay-mode');
       document.body.classList.remove('overlay-mode');
     };
@@ -200,12 +234,13 @@ export function OverlayView() {
 
   useEffect(() => {
     if (!payload || !mediaSrc) return;
+    const vol = Math.max(0, Math.min(1, liveVolumeRef.current ?? payload.volume));
     if (payload.mediaKind === 'video' && videoRef.current) {
-      videoRef.current.volume = Math.max(0, Math.min(1, payload.volume));
+      videoRef.current.volume = vol;
       videoRef.current.play().catch(() => {});
     }
     if (payload.mediaKind === 'audio' && audioRef.current) {
-      audioRef.current.volume = Math.max(0, Math.min(1, payload.volume));
+      audioRef.current.volume = vol;
       audioRef.current.play().catch(() => {});
     }
   }, [payload, mediaSrc]);

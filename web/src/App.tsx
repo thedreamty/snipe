@@ -5,6 +5,7 @@ import {
   Bell,
   BellOff,
   Check,
+  ChevronDown,
   Clock,
   Crosshair,
   Film,
@@ -34,7 +35,9 @@ import { SplashIntro } from './components/SplashIntro';
 import { AuthView } from './components/AuthView';
 import { OverlayView } from './components/OverlayView';
 import { UploadModal } from './components/UploadModal';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsModal, type SettingsTab } from './components/SettingsModal';
+import { WhatsNewModal } from './components/WhatsNewModal';
+import { getLastSeenVersion, setLastSeenVersion } from './lib/changelog';
 import { RoomModal } from './components/RoomModal';
 import { CollectionAssignModal, CollectionCreateModal } from './components/CollectionModal';
 import { EditMemeModal } from './components/EditMemeModal';
@@ -46,26 +49,39 @@ import {
   type I18nDict,
 } from './lib/i18n';
 import {
+  activateProfile,
   apiFetch,
+  checkDesktopUpdate,
   formatBytes,
   formatRelativeTime,
+  getActiveProfileId,
+  getDesktopVersion,
+  getGithubRepo,
+  getLocalHostStatus,
+  getServerUrl,
   getToken,
   getWsUrl,
   isTauri,
+  loadLocalHostConfig,
   loadOverlaySettings,
+  loadProfiles,
   openGithubRepo,
+  removeProfile,
   resetDesktopOverlay,
   resolveMediaUrl,
   saveOverlaySettings,
   setDesktopClickToClose,
   setDesktopCloseToTray,
   setDesktopExcludedProcesses,
+  setDesktopMaxQueue,
   setDesktopTrayLang,
   setToken,
   skipDesktopOverlay,
+  startLocalHost,
   syncDesktopDnd,
   triggerDesktopOverlay,
   updateDesktopShortcuts,
+  upsertProfile,
 } from './lib/platform';
 import type {
   Collection,
@@ -75,12 +91,14 @@ import type {
   OverlaySettings,
   Room,
   RoomInvite,
+  ServerProfile,
   StatsResponse,
+  UpdateInfo,
   User,
   WsEvent,
 } from './types';
 
-type Tab = 'all' | 'video' | 'image' | 'audio' | 'favorites' | 'collections' | 'feed' | 'stats';
+type Tab = 'all' | 'favorites' | 'video' | 'gif' | 'image' | 'audio' | 'collections' | 'feed' | 'stats';
 
 type SelectedTarget =
   | { kind: 'all' }
@@ -225,6 +243,16 @@ function MemeCard({
   onRemoveFromCollection?: () => void;
 }) {
   const canDelete = meme.uploaded_by === user.id || user.is_admin;
+  const [favAnim, setFavAnim] = useState(false);
+
+  function handleFavClick() {
+    if (!meme.is_favorite) {
+      setFavAnim(true);
+      window.setTimeout(() => setFavAnim(false), 430);
+    }
+    onFav();
+  }
+
   return (
     <article className="bg-[#0A0A0A] border border-[#222222] hover:border-[#404040] rounded-xl overflow-hidden flex flex-col transition-colors duration-75">
       <MemePreview meme={meme} />
@@ -275,16 +303,19 @@ function MemeCard({
 
           <button
             type="button"
-            onClick={onFav}
-            className={`h-10 w-9 rounded-lg border flex items-center justify-center shrink-0 transition-all duration-75 ${
+            onClick={handleFavClick}
+            className={`relative overflow-hidden h-10 w-9 rounded-lg border flex items-center justify-center shrink-0 transition-all duration-150 ${
               meme.is_favorite
                 ? 'border-white text-white bg-[#141414]'
                 : 'border-[#262626] text-[#777777] hover:text-white hover:border-[#4A4A4A]'
             }`}
             aria-label={t.tabFavorites}
           >
+            {favAnim && (
+              <span className="absolute inset-0 rounded-lg border border-white/80 pointer-events-none animate-fav-ring" />
+            )}
             <Star
-              className="w-4 h-4"
+              className={`w-4 h-4 ${favAnim ? 'animate-fav-pop' : ''}`}
               strokeWidth={2.2}
               fill={meme.is_favorite ? 'currentColor' : 'none'}
             />
@@ -337,6 +368,20 @@ function MainApp() {
 
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [profiles, setProfiles] = useState<ServerProfile[]>(() => loadProfiles());
+  const [activeProfileId, setActiveProfileIdState] = useState<string | null>(() =>
+    getActiveProfileId()
+  );
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [addingProfile, setAddingProfile] = useState(false);
+  const [authPrefill, setAuthPrefill] = useState<{
+    serverUrl?: string;
+    username?: string;
+    inviteCode?: string;
+  } | null>(null);
+  const [localHostRunning, setLocalHostRunning] = useState(false);
+  const [sessionSeq, setSessionSeq] = useState(0);
+  const profileMenuRef = useRef<HTMLDivElement | null>(null);
   const [showSplash, setShowSplash] = useState(() => {
     if (!isTauri()) return false;
     try {
@@ -362,6 +407,8 @@ function MainApp() {
   const [openCollectionId, setOpenCollectionId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [target, setTarget] = useState<SelectedTarget>({ kind: 'all' });
+  const [usersExpanded, setUsersExpanded] = useState(false);
+  const [targetSearch, setTargetSearch] = useState('');
 
   const [sentFlash, setSentFlash] = useState<Record<string, boolean>>({});
   const [toast, setToast] = useState<string | null>(null);
@@ -373,6 +420,10 @@ function MainApp() {
   const [assignMeme, setAssignMeme] = useState<Meme | null>(null);
   const [editMeme, setEditMeme] = useState<Meme | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab | undefined>(undefined);
+  const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+  const [appVersion, setAppVersion] = useState('1.1.0');
   const [isDragging, setIsDragging] = useState(false);
   const dragCounterRef = useRef(0);
 
@@ -424,6 +475,21 @@ function MainApp() {
     try {
       const cRes = await apiFetch<{ collections: Collection[] }>('/api/collections');
       setCollections(cRes.collections);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const refreshUsersAndMe = useCallback(async () => {
+    try {
+      const [uRes, meRes] = await Promise.all([
+        apiFetch<{ users: User[] }>('/api/users'),
+        apiFetch<{ user: User }>('/api/auth/me'),
+      ]);
+      setUsers(uRes.users);
+      setOnlineIds(new Set(uRes.users.filter((u) => u.online).map((u) => u.id)));
+      setDndIds(new Set(uRes.users.filter((u) => u.dnd).map((u) => u.id)));
+      setUser(meRes.user);
     } catch {
       // ignore
     }
@@ -481,16 +547,53 @@ function MainApp() {
     }
   }, []);
 
-  // Bootstrap existing session
+  // Bootstrap existing session (and auto-start embedded local host if enabled)
   useEffect(() => {
-    const token = getToken();
-    if (!token) {
-      setAuthReady(true);
-      return;
-    }
-    apiFetch<{ user: User }>('/api/auth/me')
-      .then((res) => {
+    let cancelled = false;
+    (async () => {
+      if (isTauri()) {
+        const lhCfg = loadLocalHostConfig();
+        if (lhCfg.autoStart) {
+          try {
+            const st = await startLocalHost(lhCfg.port, lhCfg.maxUploadMb);
+            if (!cancelled) setLocalHostRunning(st.running);
+          } catch {
+            // ignore auto-start error
+          }
+        } else {
+          getLocalHostStatus()
+            .then((st) => {
+              if (!cancelled && st) setLocalHostRunning(st.running);
+            })
+            .catch(() => {});
+        }
+      }
+
+      const savedActiveId = getActiveProfileId();
+      if (savedActiveId) {
+        activateProfile(savedActiveId);
+      }
+      const token = getToken();
+      const serverUrl = getServerUrl();
+      if (!token || !serverUrl) {
+        if (!cancelled) setAuthReady(true);
+        return;
+      }
+      try {
+        const res = await apiFetch<{ user: User }>('/api/auth/me');
+        if (cancelled) return;
+        const synced = upsertProfile({
+          id: savedActiveId ?? undefined,
+          serverUrl,
+          token,
+          userId: res.user.id,
+          username: res.user.username,
+          displayName: res.user.display_name,
+        });
+        setProfiles(synced.profiles);
+        setActiveProfileIdState(synced.profile.id);
         setUser(res.user);
+        setSessionSeq((s) => s + 1);
         if (typeof res.user.dnd === 'boolean') {
           setSettings((prev) => {
             const next = { ...prev, dnd: Boolean(res.user.dnd) };
@@ -499,12 +602,35 @@ function MainApp() {
           });
           syncDesktopDnd(Boolean(res.user.dnd)).catch(() => {});
         }
-      })
-      .catch(() => {
+      } catch {
         setToken(null);
-      })
-      .finally(() => setAuthReady(true));
+      } finally {
+        if (!cancelled) setAuthReady(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  // Close profile dropdown on outside click or Escape
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setProfileMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [profileMenuOpen]);
 
   // Handle PWA Web Share Target handoff (?shared=1)
   useEffect(() => {
@@ -542,6 +668,7 @@ function MainApp() {
     resetDesktopOverlay().catch(() => {});
     syncDesktopDnd(settingsRef.current.dnd).catch(() => {});
     setDesktopCloseToTray(settingsRef.current.closeToTray).catch(() => {});
+    setDesktopMaxQueue(settingsRef.current.maxQueue).catch(() => {});
     setDesktopClickToClose(settingsRef.current.clickToClose).catch(() => {});
     setDesktopExcludedProcesses(settingsRef.current.excludedProcesses).catch(() => {});
     updateDesktopShortcuts(settingsRef.current.hotkeys).catch(() => {});
@@ -568,6 +695,54 @@ function MainApp() {
       setDesktopTrayLang(resolvedLang).catch(() => {});
     }
   }, [resolvedLang]);
+
+  // Show "What's new" automatically once after updating
+  useEffect(() => {
+    if (!authReady) return;
+    let cancelled = false;
+    (async () => {
+      const ver = isTauri() ? await getDesktopVersion().catch(() => '1.1.0') : '1.1.0';
+      if (cancelled) return;
+      setAppVersion(ver);
+      const lastSeen = getLastSeenVersion();
+      if (lastSeen !== null && lastSeen !== ver) {
+        setWhatsNewOpen(true);
+        setLastSeenVersion(ver);
+      } else if (lastSeen === null) {
+        if (user) {
+          setWhatsNewOpen(true);
+        }
+        setLastSeenVersion(ver);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user]);
+
+  // Silent background update check on desktop (3s after start + every 30 minutes)
+  useEffect(() => {
+    if (!isTauri()) return;
+    let cancelled = false;
+    const runCheck = () => {
+      const repo = getGithubRepo().trim();
+      if (!repo) return;
+      checkDesktopUpdate(repo)
+        .then((info) => {
+          if (!cancelled) setAvailableUpdate(info);
+        })
+        .catch(() => {
+          // ignore silent background errors
+        });
+    };
+    const t0 = window.setTimeout(runCheck, 3000);
+    const interval = window.setInterval(runCheck, 30 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t0);
+      window.clearInterval(interval);
+    };
+  }, []);
 
   useEffect(() => {
     if (user && tab === 'stats') {
@@ -608,6 +783,8 @@ function MainApp() {
             void refreshRooms();
           } else if (msg.event === 'collections_updated') {
             void refreshCollections();
+          } else if (msg.event === 'users_updated') {
+            void refreshUsersAndMe();
           } else if (msg.event === 'snipe') {
             const d = msg.delivery;
             setDeliveries((prev) => [d, ...prev].slice(0, 50));
@@ -672,7 +849,7 @@ function MainApp() {
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [user, refreshData, refreshMemes, refreshRooms, refreshCollections, showToast]);
+  }, [user, sessionSeq, refreshData, refreshMemes, refreshRooms, refreshCollections, refreshUsersAndMe, showToast]);
 
   // Intercept Ctrl+R / F5 on desktop to do a safe in-app refresh without breaking WebView2/overlay
   useEffect(() => {
@@ -694,7 +871,8 @@ function MainApp() {
     createCollectionOpen ||
     Boolean(assignMeme) ||
     Boolean(editMeme) ||
-    settingsOpen;
+    settingsOpen ||
+    whatsNewOpen;
   useEffect(() => {
     if (!anyModalOpen) return;
     const prev = document.body.style.overflow;
@@ -778,8 +956,11 @@ function MainApp() {
   const filteredMemes = useMemo(() => {
     const q = search.trim().toLowerCase();
     return memes.filter((m) => {
+      const isGif = m.ext.toLowerCase() === 'gif' || m.mime_type === 'image/gif';
       if (tab === 'favorites' && !m.is_favorite) return false;
-      if ((tab === 'video' || tab === 'image' || tab === 'audio') && m.media_kind !== tab) return false;
+      if (tab === 'gif' && !isGif) return false;
+      if (tab === 'image' && (m.media_kind !== 'image' || isGif)) return false;
+      if ((tab === 'video' || tab === 'audio') && m.media_kind !== tab) return false;
       if (q) {
         const hay = `${m.title} ${m.tags} ${m.uploader_name}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -804,7 +985,42 @@ function MainApp() {
     [collections, user]
   );
 
-  const otherUsers = useMemo(() => users.filter((u) => u.id !== user?.id), [users, user?.id]);
+  const otherUsers = useMemo(() => {
+    return users
+      .filter((u) => u.id !== user?.id)
+      .sort((a, b) => {
+        const aDnd = dndIds.has(a.id);
+        const bDnd = dndIds.has(b.id);
+        const aOn = onlineIds.has(a.id);
+        const bOn = onlineIds.has(b.id);
+        const rank = (on: boolean, dnd: boolean) => (on && !dnd ? 0 : dnd ? 1 : 2);
+        const diff = rank(aOn, aDnd) - rank(bOn, bDnd);
+        if (diff !== 0) return diff;
+        return a.display_name.localeCompare(b.display_name);
+      });
+  }, [users, user?.id, onlineIds, dndIds]);
+
+  const MAX_VISIBLE_USERS = 8;
+  const manyUsers = otherUsers.length > MAX_VISIBLE_USERS;
+  const displayedUsers = useMemo(() => {
+    if (!manyUsers) return otherUsers;
+    if (usersExpanded) {
+      const q = targetSearch.trim().toLowerCase();
+      if (!q) return otherUsers;
+      return otherUsers.filter(
+        (u) =>
+          u.display_name.toLowerCase().includes(q) ||
+          u.username.toLowerCase().includes(q)
+      );
+    }
+    const top = otherUsers.slice(0, MAX_VISIBLE_USERS);
+    if (target.kind === 'user' && target.id !== user?.id && !top.some((u) => u.id === target.id)) {
+      const selected = otherUsers.find((u) => u.id === target.id);
+      if (selected) return [...top, selected];
+    }
+    return top;
+  }, [otherUsers, manyUsers, usersExpanded, targetSearch, target, user?.id]);
+  const hiddenUsersCount = manyUsers && !usersExpanded ? Math.max(0, otherUsers.length - displayedUsers.length) : 0;
 
   const targetLabel = target.kind === 'all' ? t.all : target.name;
   const targetIsDnd = target.kind === 'user' && target.id !== user?.id && dndIds.has(target.id);
@@ -974,20 +1190,135 @@ function MainApp() {
     }
   }
 
+  function clearServerState() {
+    setMemes([]);
+    setUsers([]);
+    setRooms([]);
+    setPendingRoomInvites([]);
+    setCollections([]);
+    setDeliveries([]);
+    setStats(null);
+    setBlockedIds(new Set());
+    setOnlineIds(new Set());
+    setDndIds(new Set());
+    setTarget({ kind: 'all' });
+    setOpenCollectionId(null);
+  }
+
+  function handleAuthenticated(u: User, token: string, serverUrl: string) {
+    const synced = upsertProfile({
+      serverUrl,
+      token,
+      userId: u.id,
+      username: u.username,
+      displayName: u.display_name,
+    });
+    clearServerState();
+    setProfiles(synced.profiles);
+    setActiveProfileIdState(synced.profile.id);
+    setAddingProfile(false);
+    setAuthPrefill(null);
+    setProfileMenuOpen(false);
+    setUser(u);
+    setSessionSeq((s) => s + 1);
+    if (typeof u.dnd === 'boolean') {
+      setSettings((prev) => {
+        const next = { ...prev, dnd: Boolean(u.dnd) };
+        saveOverlaySettings(next);
+        return next;
+      });
+      syncDesktopDnd(Boolean(u.dnd)).catch(() => {});
+    }
+  }
+
+  async function handleSwitchProfile(profile: ServerProfile) {
+    setProfileMenuOpen(false);
+    setSettingsOpen(false);
+    setAddingProfile(false);
+    setAuthPrefill(null);
+    activateProfile(profile.id);
+    try {
+      const res = await apiFetch<{ user: User }>('/api/auth/me', {}, profile.token, profile.serverUrl);
+      const synced = upsertProfile({
+        id: profile.id,
+        label: profile.label,
+        serverUrl: profile.serverUrl,
+        token: profile.token,
+        userId: res.user.id,
+        username: res.user.username,
+        displayName: res.user.display_name,
+      });
+      clearServerState();
+      setProfiles(synced.profiles);
+      setActiveProfileIdState(synced.profile.id);
+      setUser(res.user);
+      setSessionSeq((s) => s + 1);
+      if (typeof res.user.dnd === 'boolean') {
+        setSettings((prev) => {
+          const next = { ...prev, dnd: Boolean(res.user.dnd) };
+          saveOverlaySettings(next);
+          return next;
+        });
+        syncDesktopDnd(Boolean(res.user.dnd)).catch(() => {});
+      }
+      showToast(`${tRef.current.switchedProfile} ${res.user.display_name} (${synced.profile.label})`);
+    } catch {
+      const res = removeProfile(profile.id);
+      setProfiles(res.profiles);
+      setActiveProfileIdState(res.nextActive?.id ?? null);
+      setAuthPrefill({ serverUrl: profile.serverUrl, username: profile.username });
+      setUser(null);
+      clearServerState();
+      showToast(tRef.current.sessionExpired);
+    }
+  }
+
+  function handleDeleteProfile(id: string) {
+    const wasActive = id === activeProfileId;
+    const res = removeProfile(id);
+    setProfiles(res.profiles);
+    setActiveProfileIdState(res.nextActive?.id ?? null);
+    showToast(tRef.current.profileRemoved);
+    if (wasActive) {
+      setProfileMenuOpen(false);
+      setSettingsOpen(false);
+      if (res.nextActive) {
+        void handleSwitchProfile(res.nextActive);
+      } else {
+        setUser(null);
+        clearServerState();
+      }
+    }
+  }
+
+  function handleStartAddProfile() {
+    setProfileMenuOpen(false);
+    setSettingsOpen(false);
+    setAuthPrefill(null);
+    setAddingProfile(true);
+  }
+
   async function handleLogout() {
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch {
       // ignore
     }
-    setToken(null);
+    setProfileMenuOpen(false);
+    if (activeProfileId) {
+      const res = removeProfile(activeProfileId);
+      setProfiles(res.profiles);
+      setActiveProfileIdState(res.nextActive?.id ?? null);
+      clearServerState();
+      if (res.nextActive) {
+        void handleSwitchProfile(res.nextActive);
+        return;
+      }
+    } else {
+      setToken(null);
+      clearServerState();
+    }
     setUser(null);
-    setMemes([]);
-    setUsers([]);
-    setRooms([]);
-    setCollections([]);
-    setDeliveries([]);
-    setStats(null);
   }
 
   async function handleLogoutAll() {
@@ -997,14 +1328,16 @@ function MainApp() {
       // ignore
     }
     setSettingsOpen(false);
-    setToken(null);
+    setProfileMenuOpen(false);
+    if (activeProfileId) {
+      const res = removeProfile(activeProfileId);
+      setProfiles(res.profiles);
+      setActiveProfileIdState(res.nextActive?.id ?? null);
+    } else {
+      setToken(null);
+    }
     setUser(null);
-    setMemes([]);
-    setUsers([]);
-    setRooms([]);
-    setCollections([]);
-    setDeliveries([]);
-    setStats(null);
+    clearServerState();
     showToast(tRef.current.allSessionsRevoked);
   }
 
@@ -1059,17 +1392,30 @@ function MainApp() {
     );
   }
 
-  if (!user) {
+  if (!user || addingProfile) {
     return (
       <>
         {showSplash && <SplashIntro onDone={handleSplashDone} />}
-        <AuthView t={t} onAuthenticated={(u) => setUser(u)} />
+        <AuthView
+          t={t}
+          profiles={profiles}
+          prefill={authPrefill}
+          canCancel={Boolean(user && addingProfile)}
+          onCancel={() => {
+            setAddingProfile(false);
+            setAuthPrefill(null);
+          }}
+          onSelectProfile={(p) => void handleSwitchProfile(p)}
+          onDeleteProfile={handleDeleteProfile}
+          onAuthenticated={handleAuthenticated}
+        />
       </>
     );
   }
 
   const desktop = isTauri();
   const onlineFriendsCount = otherUsers.filter((u) => onlineIds.has(u.id)).length;
+  const activeProfile = profiles.find((p) => p.id === activeProfileId) ?? null;
 
   return (
     <div
@@ -1080,7 +1426,17 @@ function MainApp() {
       }
     >
       {showSplash && <SplashIntro onDone={handleSplashDone} />}
-      <TitleBar wsConnected={wsConnected} showStatus />
+      <TitleBar
+        wsConnected={wsConnected}
+        showStatus
+        updateVersion={availableUpdate?.updateAvailable ? availableUpdate.latestVersion : null}
+        updateLabel={t.updateBadge}
+        updateTitle={t.updateBadgeTitle}
+        onOpenUpdate={() => {
+          setSettingsInitialTab('updates');
+          setSettingsOpen(true);
+        }}
+      />
 
       {isDragging && (
         <div className="fixed inset-0 z-40 bg-black/90 border-2 border-dashed border-white m-5 rounded-xl flex flex-col items-center justify-center gap-3 pointer-events-none">
@@ -1119,16 +1475,103 @@ function MainApp() {
               </div>
             </div>
           ) : (
-            <div className="inline-flex items-center gap-2.5 h-10 px-3.5 rounded-lg bg-[#0A0A0A] border border-[#222222] min-w-0">
-              <span
-                className={`w-2 h-2 rounded-full shrink-0 ${wsConnected ? 'bg-white' : 'bg-[#444444]'}`}
-              />
-              <span className="text-[14px] font-semibold text-white leading-none truncate">
-                {user.display_name}
-              </span>
-              <span className="text-[11px] font-mono-ui text-[#777777] leading-none hidden sm:inline">
-                @{user.username}
-              </span>
+            <div className="relative" ref={profileMenuRef}>
+              <button
+                type="button"
+                onClick={() => setProfileMenuOpen((v) => !v)}
+                className="inline-flex items-center gap-2.5 h-10 px-3.5 rounded-lg bg-[#0A0A0A] border border-[#222222] hover:border-[#444444] min-w-0 max-w-[280px] transition-colors duration-75"
+              >
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${wsConnected ? 'bg-white' : 'bg-[#444444]'}`}
+                />
+                <div className="min-w-0 text-left leading-tight">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[13px] font-semibold text-white truncate">
+                      {user.display_name}
+                    </span>
+                    <span className="text-[11px] font-mono-ui text-[#777777] hidden sm:inline truncate">
+                      @{user.username}
+                    </span>
+                  </div>
+                  {activeProfile && (
+                    <div className="text-[10px] font-mono-ui text-[#666666] truncate">
+                      {activeProfile.label}
+                    </div>
+                  )}
+                </div>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-[#777777] shrink-0 transition-transform duration-100 ${
+                    profileMenuOpen ? 'rotate-180 text-white' : ''
+                  }`}
+                  strokeWidth={2.2}
+                />
+              </button>
+
+              {profileMenuOpen && (
+                <div className="absolute left-0 top-12 z-50 w-72 bg-[#0A0A0A] border border-[#2A2A2A] rounded-xl p-2 shadow-2xl space-y-1">
+                  <div className="px-2.5 py-1.5 text-[10px] font-mono-ui uppercase tracking-wider text-[#666666]">
+                    {t.profiles}
+                  </div>
+                  <div className="space-y-1 max-h-60 overflow-y-auto">
+                    {profiles.map((p) => {
+                      const isActive = p.id === activeProfileId;
+                      return (
+                        <div
+                          key={p.id}
+                          className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg transition-colors duration-75 ${
+                            isActive ? 'bg-[#161616] border border-[#333333]' : 'hover:bg-[#121212] border border-transparent'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!isActive) void handleSwitchProfile(p);
+                              else setProfileMenuOpen(false);
+                            }}
+                            className="flex-1 min-w-0 text-left flex items-center gap-2"
+                          >
+                            <Check
+                              className={`w-3.5 h-3.5 shrink-0 ${
+                                isActive ? 'text-white' : 'text-transparent'
+                              }`}
+                              strokeWidth={2.5}
+                            />
+                            <div className="min-w-0">
+                              <div className="text-[13px] font-medium text-white truncate">
+                                {p.displayName}{' '}
+                                <span className="text-[11px] font-mono-ui text-[#666666]">
+                                  @{p.username}
+                                </span>
+                              </div>
+                              <div className="text-[10px] font-mono-ui text-[#777777] truncate">
+                                {p.label}
+                              </div>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteProfile(p.id)}
+                            className="h-6 w-6 rounded hover:bg-[#241010] text-[#666666] hover:text-[#FF5F5F] flex items-center justify-center shrink-0 transition-colors duration-75"
+                            aria-label={t.delete}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" strokeWidth={2.2} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="pt-1 border-t border-[#1E1E1E]">
+                    <button
+                      type="button"
+                      onClick={handleStartAddProfile}
+                      className="w-full h-9 px-2.5 rounded-lg hover:bg-[#161616] text-[#DDDDDD] hover:text-white text-[12px] font-medium flex items-center gap-2 transition-colors duration-75"
+                    >
+                      <Plus className="w-3.5 h-3.5" strokeWidth={2.2} />
+                      <span>{t.addProfile}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1180,7 +1623,10 @@ function MainApp() {
 
           <button
             type="button"
-            onClick={() => setSettingsOpen(true)}
+            onClick={() => {
+              setSettingsInitialTab(undefined);
+              setSettingsOpen(true);
+            }}
             className="h-10 w-10 rounded-lg border border-[#262626] hover:border-[#4A4A4A] text-[#AAAAAA] hover:text-white flex items-center justify-center transition-all duration-75"
             aria-label={t.settings}
           >
@@ -1333,7 +1779,40 @@ function MainApp() {
               );
             })}
 
-            {otherUsers.map((u) => {
+            {manyUsers && usersExpanded && (
+              <div className="w-full flex items-center gap-2 mb-1">
+                <div className="relative flex-1 max-w-xs">
+                  <Search
+                    className="w-3.5 h-3.5 text-[#666666] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    strokeWidth={2.2}
+                  />
+                  <input
+                    type="text"
+                    value={targetSearch}
+                    onChange={(e) => setTargetSearch(e.target.value)}
+                    placeholder={t.searchUsers}
+                    className="w-full h-8 pl-8 pr-3 bg-black border border-[#262626] focus:border-[#555555] rounded-lg text-[12px] text-white outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUsersExpanded(false);
+                    setTargetSearch('');
+                  }}
+                  className="h-8 px-3 rounded-lg border border-[#262626] hover:border-[#4A4A4A] text-[12px] font-mono-ui text-[#AAAAAA] hover:text-white shrink-0"
+                >
+                  {t.collapseUsers}
+                </button>
+              </div>
+            )}
+
+            <div
+              className={`flex flex-wrap items-center gap-2 ${
+                manyUsers && usersExpanded ? 'w-full max-h-36 overflow-y-auto pr-1' : 'contents'
+              }`}
+            >
+            {displayedUsers.map((u) => {
               const isOnline = onlineIds.has(u.id);
               const isDnd = dndIds.has(u.id);
               const active = target.kind === 'user' && target.id === u.id;
@@ -1380,6 +1859,17 @@ function MainApp() {
                 </button>
               );
             })}
+            </div>
+
+            {hiddenUsersCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setUsersExpanded(true)}
+                className="h-10 px-3.5 rounded-lg text-[12px] font-mono-ui border border-[#262626] hover:border-[#4A4A4A] bg-[#0A0A0A] text-[#BBBBBB] hover:text-white transition-all duration-75"
+              >
+                +{hiddenUsersCount} {t.showMoreUsers}
+              </button>
+            )}
 
             <button
               type="button"
@@ -1401,10 +1891,11 @@ function MainApp() {
             {(
               [
                 ['all', t.tabAll],
+                ['favorites', t.tabFavorites],
                 ['video', t.tabVideo],
+                ['gif', t.tabGif],
                 ['image', t.tabImage],
                 ['audio', t.tabAudio],
-                ['favorites', t.tabFavorites],
                 ['collections', t.tabCollections],
                 ['feed', t.tabFeed],
                 ['stats', t.tabStats],
@@ -1423,6 +1914,13 @@ function MainApp() {
                     : 'border-transparent text-[#888888] hover:text-white'
                 }`}
               >
+                {key === 'favorites' && (
+                  <Star
+                    className="w-3.5 h-3.5"
+                    strokeWidth={2.2}
+                    fill={tab === 'favorites' ? 'currentColor' : 'none'}
+                  />
+                )}
                 {key === 'stats' && <BarChart3 className="w-3.5 h-3.5" strokeWidth={2.2} />}
                 <span>{label}</span>
               </button>
@@ -1880,10 +2378,18 @@ function MainApp() {
       {settingsOpen && (
         <SettingsModal
           t={t}
+          resolvedLang={resolvedLang}
           langSetting={langSetting}
           onLangChange={handleLangChange}
           user={user}
           users={users}
+          onlineIds={onlineIds}
+          onUsersMutated={() => void refreshUsersAndMe()}
+          profiles={profiles}
+          activeProfileId={activeProfileId}
+          onSwitchProfile={(p) => void handleSwitchProfile(p)}
+          onAddProfile={handleStartAddProfile}
+          onDeleteProfile={handleDeleteProfile}
           blockedIds={blockedIds}
           onToggleBlock={handleToggleBlock}
           onSetBlocks={handleSetBlocks}
@@ -1891,7 +2397,36 @@ function MainApp() {
           sampleMeme={memes[0] || null}
           onSettingsChange={setSettings}
           onLogoutAll={handleLogoutAll}
-          onClose={() => setSettingsOpen(false)}
+          initialTab={settingsInitialTab}
+          initialUpdateInfo={availableUpdate}
+          onUpdateInfoFound={setAvailableUpdate}
+          localHostRunning={localHostRunning}
+          onLocalHostRunningChange={setLocalHostRunning}
+          onConnectLocalHost={(url, inv) => {
+            setSettingsOpen(false);
+            setAuthPrefill({
+              serverUrl: url,
+              inviteCode: inv ?? undefined,
+            });
+            setAddingProfile(true);
+          }}
+          onOpenWhatsNew={() => setWhatsNewOpen(true)}
+          onClose={() => {
+            setSettingsOpen(false);
+            setSettingsInitialTab(undefined);
+          }}
+        />
+      )}
+
+      {whatsNewOpen && (
+        <WhatsNewModal
+          t={t}
+          lang={resolvedLang}
+          version={appVersion}
+          onClose={() => {
+            setLastSeenVersion(appVersion);
+            setWhatsNewOpen(false);
+          }}
         />
       )}
 

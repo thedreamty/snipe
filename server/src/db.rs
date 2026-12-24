@@ -5,7 +5,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use tracing::info;
 
-pub async fn init_db(data_dir: &Path) -> Result<SqlitePool, sqlx::Error> {
+pub async fn init_db(data_dir: &Path) -> Result<(SqlitePool, Option<String>), sqlx::Error> {
     let db_path = data_dir.join("snipe.db");
     let options = SqliteConnectOptions::new()
         .filename(&db_path)
@@ -19,9 +19,9 @@ pub async fn init_db(data_dir: &Path) -> Result<SqlitePool, sqlx::Error> {
         .await?;
 
     run_migrations(&pool).await?;
-    ensure_bootstrap_invite(&pool).await?;
+    let bootstrap_invite = ensure_bootstrap_invite(&pool).await?;
 
-    Ok(pool)
+    Ok((pool, bootstrap_invite))
 }
 
 async fn run_migrations(pool: &SqlitePool) -> Result<(), sqlx::Error> {
@@ -154,13 +154,13 @@ pub fn generate_invite_code() -> String {
     format!("SNIPE-{}", suffix)
 }
 
-async fn ensure_bootstrap_invite(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+async fn ensure_bootstrap_invite(pool: &SqlitePool) -> Result<Option<String>, sqlx::Error> {
     let user_count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
         .fetch_one(pool)
         .await?;
 
     if user_count.0 > 0 {
-        return Ok(());
+        return Ok(None);
     }
 
     let existing_invite: Option<(String,)> =
@@ -185,5 +185,5 @@ async fn ensure_bootstrap_invite(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     info!("INITIAL ADMIN INVITE CODE: {}", code);
     info!("================================================");
 
-    Ok(())
+    Ok(Some(code))
 }

@@ -178,7 +178,7 @@ pub async fn security_headers_middleware(req: Request, next: Next) -> Response {
         .entry("content-security-policy")
         .or_insert_with(|| {
             HeaderValue::from_static(
-                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' wss: https:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss: https: http:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
             )
         });
     res

@@ -250,6 +250,13 @@ pub enum WsEvent {
     MemesUpdated,
     RoomsUpdated,
     CollectionsUpdated,
+    UsersUpdated,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AdminUpdateUserRequest {
+    pub is_admin: Option<bool>,
+    pub display_name: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

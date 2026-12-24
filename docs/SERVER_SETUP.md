@@ -204,9 +204,9 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ---
 
-## 7. First Run & Inviting Friends
+## 7. First-Time Setup & Admin Account
 
-On the very first startup (when the database has no users), SNIPE prints a one-time admin bootstrap invite code to the journal:
+On the very first startup (when the database has no users), SNIPE prints a one-time bootstrap invite code to the journal:
 
 ```bash
 sudo journalctl -u snipe -n 50 --no-pager | grep "INITIAL ADMIN INVITE"
@@ -219,9 +219,17 @@ INITIAL ADMIN INVITE CODE: SNIPE-A1B2C3
 ```
 
 1. Open your **SNIPE** desktop client or visit `https://snipe.example.com` in your browser.
-2. Switch to **Invite signup**, enter your server URL (`https://snipe.example.com`), pick a username and strong password (8+ chars), and paste the bootstrap invite code.
-3. The very first registered account automatically becomes **Admin**.
-4. Open **Settings → Invites** to generate one-time invite codes or shareable `https://snipe.example.com/?invite=SNIPE-XXXXXX` links for your friends.
+2. When the server has zero users yet, SNIPE automatically detects this via `GET /api/auth/setup-status`, switches straight to **Invite signup**, and shows an **Initial server setup** banner.
+3. Enter your server URL (`https://snipe.example.com`), pick a username and strong password (8+ chars), and paste the bootstrap invite code.
+4. **The very first registered account automatically becomes Server Admin.**
+
+> **Why the bootstrap invite code?** Even on a fresh domain exposed to the internet, nobody else can claim Admin privileges without reading the one-time code from your server logs.
+
+### What Admins Can Do
+
+- **Settings → Users:** View all accounts, grant or revoke **Admin** privileges for other friends (the last remaining admin cannot be demoted), force sign-out active sessions, or remove accounts (shared vault memes & squads are preserved under the deleting admin).
+- **Settings → Invites:** Generate one-time invite codes, copy shareable `https://snipe.example.com/?invite=SNIPE-XXXXXX` links, and revoke unused codes.
+- **Vault:** Edit or delete any meme on the server (regular users can only manage their own uploads).
 
 ---
 
@@ -252,7 +260,7 @@ Verify health:
 
 ```bash
 curl -sS https://snipe.example.com/api/health
-# Expected: {"status":"ok","version":"1.0.0"}
+# Expected: {"status":"ok","version":"1.1.0"}
 ```
 
 ---
@@ -278,3 +286,20 @@ sudo rm -f /tmp/snipe-db-backup.db
 - [ ] `SNIPE_MAX_TOTAL_STORAGE_MB` configured appropriately for your VPS disk.
 - [ ] Regular backups of `/opt/snipe/data` scheduled.
 - [ ] `yt-dlp` updated periodically (`sudo yt-dlp -U`) if URL imports are enabled.
+
+---
+
+## 11. Hosting Directly From Windows (No VPS)
+
+For a small friend group, you can run a SNIPE server right inside the Windows desktop app (`snipe.exe`):
+
+1. Open **SNIPE** → click **Host on this PC** on the login screen (or **Settings → App → Self-Host**).
+2. Leave port `8090` (or pick any port `1024–65535`) and click **Start server**.
+3. Share your **LAN**, **Radmin VPN**, or **Tailscale** URL (`http://<ip>:8090`) with friends — both desktop clients and browsers work directly over numeric IP.
+4. Click **Connect to my server** to claim the initial Admin account using the displayed bootstrap invite code.
+
+> **Notes for numeric-IP HTTP hosting:**
+> - Allow the chosen port in Windows Firewall if friends cannot connect.
+> - Because plain `http://` is unencrypted, prefer a private VPN mesh (**Tailscale / Radmin VPN / ZeroTier**) rather than exposing port `8090` directly to the public internet.
+> - Mobile PWA installation / Android Share Target requires `https://` with a domain name.
+
