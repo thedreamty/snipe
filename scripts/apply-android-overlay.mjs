@@ -125,7 +125,11 @@ if (!gradle.includes('com.squareup.okhttp3:okhttp')) {
   );
 }
 
-// Ensure release APK is signed with debug keystore when no custom keystore is configured
+// Ensure release APK allows HTTP LAN/numeric-IP servers and is signed with debug keystore when no custom keystore is configured
+gradle = gradle.replace(
+  'manifestPlaceholders["usesCleartextTraffic"] = "false"',
+  'manifestPlaceholders["usesCleartextTraffic"] = "true"'
+);
 if (!gradle.includes('signingConfig = signingConfigs.getByName("debug")')) {
   gradle = gradle.replace(
     /getByName\("release"\)\s*\{/,
