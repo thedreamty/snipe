@@ -1,7 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for SNIPE main and overlay windows",
+  "description": "Default capability for SNIPE desktop main and overlay windows",
+  "platforms": ["linux", "macOS", "windows"],
   "windows": ["main", "overlay"],
   "permissions": [
     "core:default",

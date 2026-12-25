@@ -3,6 +3,7 @@
 /server/data/
 /desktop/src-tauri/target/
 /desktop/src-tauri/gen/schemas/
+/desktop/src-tauri/gen/android/
 /web/node_modules/
 /web/dist/
 /web/tsconfig.tsbuildinfo

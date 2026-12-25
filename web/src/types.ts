@@ -2,10 +2,13 @@ export type MediaKind = 'image' | 'video' | 'audio';
 
 export type OverlayPosition =
   | 'top-right'
+  | 'top-center'
   | 'top-left'
   | 'bottom-right'
+  | 'bottom-center'
   | 'bottom-left'
-  | 'center';
+  | 'center'
+  | 'random';
 
 export type LangSetting = 'auto' | 'ru' | 'en';
 export type ResolvedLang = 'ru' | 'en';
@@ -208,6 +211,9 @@ export interface OverlaySettings {
   dndUntil?: number | null;
   clickToClose: boolean;
   closeToTray: boolean;
+  startMinimized?: boolean;
+  backgroundService?: boolean;
+  deviceMuted?: boolean;
   hotkeys: HotkeyConfig;
   excludedProcesses: string[];
 }
@@ -231,8 +237,38 @@ export interface OverlayPlayEvent {
   clickToClose: boolean;
 }
 
+export type UpdateStage =
+  | 'connecting'
+  | 'downloading'
+  | 'verifying'
+  | 'preparing'
+  | 'restarting';
+
+export interface UpdateProgress {
+  stage: UpdateStage;
+  downloaded: number;
+  total: number | null;
+  percent: number | null;
+}
+
+export type DevicePlatform = 'windows' | 'linux' | 'android' | 'macos' | 'ios' | 'web';
+
+export interface ConnectedDevice {
+  device_id: string;
+  name: string;
+  platform: DevicePlatform;
+  can_receive: boolean;
+  muted: boolean;
+}
+
+export interface DeviceInfo {
+  name: string;
+  platform: DevicePlatform;
+}
+
 export type WsEvent =
   | { event: 'presence'; online_user_ids: string[]; dnd_user_ids?: string[] }
+  | { event: 'devices_updated'; devices: ConnectedDevice[] }
   | { event: 'snipe'; delivery: Delivery }
   | { event: 'memes_updated' }
   | { event: 'rooms_updated' }

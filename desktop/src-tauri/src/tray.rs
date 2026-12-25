@@ -144,8 +144,8 @@ pub fn build_tray_menu(app: &AppHandle, lang: &str, dnd_checked: bool) -> tauri:
     let is_ru = lang.starts_with("ru");
     let header_text = format!("SNIPE v{}", env!("CARGO_PKG_VERSION"));
     let show_text = if is_ru { "Открыть SNIPE" } else { "Open SNIPE" };
-    let dnd_text = if is_ru { "Не беспокоить" } else { "Do Not Disturb" };
-    let dnd_for_text = if is_ru { "Не беспокоить на..." } else { "DND for..." };
+    let dnd_text = if is_ru { "Отключить мемы" } else { "Mute Memes" };
+    let dnd_for_text = if is_ru { "Отключить на..." } else { "Mute for..." };
     let dnd_15m_text = if is_ru { "15 минут" } else { "15 minutes" };
     let dnd_1h_text = if is_ru { "1 час" } else { "1 hour" };
     let dnd_3h_text = if is_ru { "3 часа" } else { "3 hours" };

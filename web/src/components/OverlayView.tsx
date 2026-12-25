@@ -29,11 +29,18 @@ async function resolveCachedMediaUrl(url: string): Promise<{ src: string; revoke
 }
 
 function cornerAlignment(position: OverlayPosition): string {
+  if (position === 'random' || String(position).startsWith('random:')) {
+    return 'items-center justify-center';
+  }
   switch (position) {
     case 'top-left':
       return 'items-start justify-start';
+    case 'top-center':
+      return 'items-center justify-start';
     case 'bottom-left':
       return 'items-start justify-end';
+    case 'bottom-center':
+      return 'items-center justify-end';
     case 'bottom-right':
       return 'items-end justify-end';
     case 'center':

@@ -4,6 +4,18 @@ This guide walks you through deploying your own private **SNIPE** server on a Li
 
 ---
 
+## Quick Install (Interactive Script)
+
+On a fresh Debian/Ubuntu/Fedora/Arch VPS, you can run the interactive installer instead of following the manual steps below. It asks for your domain (optional), reverse proxy (Caddy/Nginx/none), port, upload/storage limits, installs dependencies (`ffmpeg`, `yt-dlp`, Rust, Node.js, `pnpm`), builds SNIPE, sets up a hardened `systemd` service, and prints your initial admin invite code:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/thedreamty/snipe/main/scripts/install-server.sh | sudo bash
+```
+
+Re-running the same command on an existing installation lets you quickly update or reconfigure it.
+
+---
+
 ## Requirements
 
 - Linux VPS (1 vCPU, 1 GB RAM, 20 GB+ disk is plenty for a friend group; enable swap if building Rust on 1 GB RAM)

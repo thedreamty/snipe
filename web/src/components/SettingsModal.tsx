@@ -1,16 +1,26 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   ArrowDownToLine,
+  Bell,
   Check,
   Copy,
+  Dices,
   Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  FolderOpen,
   Gamepad2,
   Globe,
+  Hand,
   HardDrive,
   KeyRound,
   Keyboard,
   Link2,
+  Loader2,
+  Lock,
   LogOut,
+  Minimize2,
   Monitor,
   MousePointerClick,
   Play,
@@ -24,22 +34,40 @@ import {
   ShieldOff,
   SlidersHorizontal,
   Trash2,
+  UserRound,
   Users,
   X,
 } from 'lucide-react';
 import {
+  ApiError,
   DEFAULT_HOTKEYS,
   apiFetch,
+  canAndroidDrawOverlays,
   checkDesktopUpdate,
   formatBytes,
   getDesktopAutostart,
+  getDesktopAutostartMinimized,
   getDesktopVersion,
   getGithubRepo,
   getServerUrl,
+  hasAndroidNotificationPermission,
+  hasAndroidOverlayBridge,
   installDesktopUpdate,
+  isAndroidIgnoringBatteryOptimizations,
+  isAndroidOverlayServiceRunning,
+  isDesktopApp,
+  isLinuxPlatform,
+  isMobileApp,
   isTauri,
   listActiveProcesses,
   listDesktopMonitors,
+  onUpdateProgress,
+  openConfigDir,
+  openGithubRepo,
+  openReleasePage,
+  requestAndroidIgnoreBatteryOptimizations,
+  requestAndroidNotificationPermission,
+  requestAndroidOverlayPermission,
   resolveMediaUrl,
   saveOverlaySettings,
   setDesktopAutostart,
@@ -51,12 +79,14 @@ import {
   setDesktopOverlayMonitor,
   setDesktopOverlayVolume,
   setGithubRepo,
+  showAndroidTestOverlay,
   syncDesktopDnd,
   triggerDesktopOverlay,
   updateDesktopShortcuts,
 } from '../lib/platform';
 import { ReleaseNotes } from './ReleaseNotes';
 import { LocalHostPanel } from './LocalHostPanel';
+import { GithubIcon } from './TitleBar';
 import type { I18nDict } from '../lib/i18n';
 import type {
   ActiveProcessInfo,
@@ -71,6 +101,8 @@ import type {
   ResolvedLang,
   ServerProfile,
   UpdateInfo,
+  UpdateProgress,
+  UpdateStage,
   User,
 } from '../types';
 
@@ -81,6 +113,7 @@ export type SettingsTab =
   | 'overlay'
   | 'hotkeys'
   | 'autodnd'
+  | 'account'
   | 'privacy'
   | 'profiles'
   | 'users'
@@ -97,6 +130,7 @@ interface Props {
   users: User[];
   onlineIds: Set<string>;
   onUsersMutated: () => void;
+  onProfileUpdated?: (updated: User) => void;
   profiles: ServerProfile[];
   activeProfileId: string | null;
   onSwitchProfile: (profile: ServerProfile) => void;
@@ -109,6 +143,7 @@ interface Props {
   sampleMeme: Meme | null;
   onSettingsChange: (next: OverlaySettings) => void;
   onLogoutAll: () => void;
+  onSignOut?: () => void;
   initialTab?: SettingsTab;
   initialUpdateInfo?: UpdateInfo | null;
   onUpdateInfoFound?: (info: UpdateInfo) => void;
@@ -124,13 +159,39 @@ function sliderStyle(value: number, min: number, max: number): CSSProperties {
   return { '--pct': `${pct}%` } as CSSProperties;
 }
 
-const POSITION_SQUARES: { id: OverlayPosition; className: string }[] = [
+const DESKTOP_POSITION_SQUARES: { id: OverlayPosition; className: string }[] = [
   { id: 'top-left', className: 'top-3 left-3' },
+  { id: 'top-center', className: 'top-3 left-1/2 -translate-x-1/2' },
   { id: 'top-right', className: 'top-3 right-3' },
   { id: 'center', className: 'top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2' },
   { id: 'bottom-left', className: 'bottom-3 left-3' },
+  { id: 'bottom-center', className: 'bottom-3 left-1/2 -translate-x-1/2' },
   { id: 'bottom-right', className: 'bottom-3 right-3' },
 ];
+
+const PHONE_TOP_POSITIONS: OverlayPosition[] = ['top-left', 'top-center', 'top-right'];
+const PHONE_BOTTOM_POSITIONS: OverlayPosition[] = ['bottom-left', 'bottom-center', 'bottom-right'];
+
+function positionLabel(t: I18nDict, pos: OverlayPosition): string {
+  switch (pos) {
+    case 'top-left':
+      return t.posTopLeft;
+    case 'top-center':
+      return t.posTopCenter;
+    case 'top-right':
+      return t.posTopRight;
+    case 'center':
+      return t.posCenter;
+    case 'bottom-left':
+      return t.posBottomLeft;
+    case 'bottom-center':
+      return t.posBottomCenter;
+    case 'bottom-right':
+      return t.posBottomRight;
+    case 'random':
+      return t.posRandom;
+  }
+}
 
 function keyEventToCombo(e: KeyboardEvent): string | null {
   if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) {
@@ -160,6 +221,7 @@ export function SettingsModal({
   users,
   onlineIds,
   onUsersMutated,
+  onProfileUpdated,
   profiles,
   activeProfileId,
   onSwitchProfile,
@@ -172,6 +234,7 @@ export function SettingsModal({
   sampleMeme,
   onSettingsChange,
   onLogoutAll,
+  onSignOut,
   initialTab: initialTabProp,
   initialUpdateInfo = null,
   onUpdateInfoFound,
@@ -181,8 +244,48 @@ export function SettingsModal({
   onOpenWhatsNew,
   onClose,
 }: Props) {
-  const desktop = isTauri();
-  const defaultTab: SettingsTab = initialTabProp ?? (desktop ? 'overlay' : 'general');
+  const desktop = isDesktopApp();
+  const mobile = isMobileApp();
+  const linux = isLinuxPlatform();
+  const nativeApp = isTauri();
+  const lastFixedPosRef = useRef<OverlayPosition>(
+    settings.position === 'random' ? 'top-right' : settings.position
+  );
+  if (settings.position !== 'random') {
+    lastFixedPosRef.current = settings.position;
+  }
+  const defaultTab: SettingsTab = initialTabProp ?? (nativeApp ? 'overlay' : 'general');
+  const [androidOverlayAllowed, setAndroidOverlayAllowed] = useState<boolean>(() =>
+    mobile && hasAndroidOverlayBridge() ? canAndroidDrawOverlays() : false
+  );
+  const [androidNotifAllowed, setAndroidNotifAllowed] = useState<boolean>(() =>
+    mobile && hasAndroidOverlayBridge() ? hasAndroidNotificationPermission() : false
+  );
+  const [androidBatteryFree, setAndroidBatteryFree] = useState<boolean>(() =>
+    mobile && hasAndroidOverlayBridge() ? isAndroidIgnoringBatteryOptimizations() : false
+  );
+  const [androidServiceActive, setAndroidServiceActive] = useState<boolean>(() =>
+    mobile && hasAndroidOverlayBridge() ? isAndroidOverlayServiceRunning() : false
+  );
+
+  useEffect(() => {
+    if (!mobile || !hasAndroidOverlayBridge()) return;
+    const syncPerm = () => {
+      setAndroidOverlayAllowed(canAndroidDrawOverlays());
+      setAndroidNotifAllowed(hasAndroidNotificationPermission());
+      setAndroidBatteryFree(isAndroidIgnoringBatteryOptimizations());
+      setAndroidServiceActive(isAndroidOverlayServiceRunning());
+    };
+    syncPerm();
+    window.addEventListener('focus', syncPerm);
+    document.addEventListener('visibilitychange', syncPerm);
+    const timer = window.setInterval(syncPerm, 1500);
+    return () => {
+      window.removeEventListener('focus', syncPerm);
+      document.removeEventListener('visibilitychange', syncPerm);
+      window.clearInterval(timer);
+    };
+  }, [mobile]);
   const [activeTab, setActiveTab] = useState<SettingsTab>(defaultTab);
 
   // Invites
@@ -200,6 +303,19 @@ export function SettingsModal({
   );
   const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
   const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
+
+  // Account profile & password
+  const [nickInput, setNickInput] = useState(user.display_name);
+  const [nickBusy, setNickBusy] = useState(false);
+  const [nickMsg, setNickMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [curPw, setCurPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [confirmPw, setConfirmPw] = useState('');
+  const [showCurPw, setShowCurPw] = useState(false);
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [showConfirmPw, setShowConfirmPw] = useState(false);
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwMsg, setPwMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   // Admin storage settings
   const [storageSettings, setStorageSettings] = useState<AdminServerSettings | null>(null);
@@ -220,18 +336,47 @@ export function SettingsModal({
   const [loadingApps, setLoadingApps] = useState(false);
 
   // Updater
-  const [appVersion, setAppVersion] = useState('1.2.0');
+  const [appVersion, setAppVersion] = useState('1.3.0');
   const [repoInput, setRepoInput] = useState(getGithubRepo());
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(initialUpdateInfo);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!nativeApp) return;
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    onUpdateProgress((p) => {
+      if (active) setUpdateProgress(p);
+    })
+      .then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [nativeApp]);
+
+  useEffect(() => {
     if (desktop) {
-      getDesktopAutostart()
-        .then(setAutostart)
+      Promise.all([getDesktopAutostart(), getDesktopAutostartMinimized()])
+        .then(([autoOn, minOn]) => {
+          setAutostart(autoOn);
+          if (autoOn && minOn && !settings.startMinimized) {
+            update({ startMinimized: true });
+          }
+        })
         .catch(() => {});
+    }
+    if (nativeApp) {
       getDesktopVersion()
         .then(setAppVersion)
         .catch(() => {});
@@ -240,7 +385,7 @@ export function SettingsModal({
     apiFetch<{ invites: Invite[] }>('/api/invites')
       .then((res) => setInvites(res.invites))
       .catch(() => {});
-  }, [desktop, user.is_admin]);
+  }, [desktop, nativeApp, user.is_admin]);
 
   useEffect(() => {
     if (!recordingKey) return;
@@ -277,6 +422,86 @@ export function SettingsModal({
   ];
 
   useEffect(() => {
+    setNickInput(user.display_name);
+  }, [user.display_name]);
+
+  async function handleSaveNickname() {
+    const clean = nickInput.trim();
+    if (clean.length < 2) {
+      setNickMsg({ kind: 'err', text: t.nicknameMinError });
+      return;
+    }
+    setNickBusy(true);
+    setNickMsg(null);
+    try {
+      const res = await apiFetch<{ user: User }>('/api/auth/me', {
+        method: 'PATCH',
+        body: JSON.stringify({ display_name: clean }),
+      });
+      setNickInput(res.user.display_name);
+      onProfileUpdated?.(res.user);
+      setNickMsg({ kind: 'ok', text: t.profileSaved });
+    } catch (err) {
+      setNickMsg({
+        kind: 'err',
+        text:
+          err instanceof ApiError && err.isUnsupported
+            ? t.serverUpdateRequired
+            : err instanceof Error
+              ? err.message
+              : 'Failed to update nickname',
+      });
+    } finally {
+      setNickBusy(false);
+    }
+  }
+
+  async function handleChangePassword() {
+    setPwMsg(null);
+    if (!curPw) {
+      setPwMsg({ kind: 'err', text: t.currentPassword });
+      return;
+    }
+    if (newPw.length < 8) {
+      setPwMsg({ kind: 'err', text: t.passwordMinHint });
+      return;
+    }
+    if (newPw !== confirmPw) {
+      setPwMsg({ kind: 'err', text: t.passwordMismatch });
+      return;
+    }
+    setPwBusy(true);
+    try {
+      await apiFetch('/api/auth/password', {
+        method: 'POST',
+        body: JSON.stringify({
+          current_password: curPw,
+          new_password: newPw,
+        }),
+      });
+      setCurPw('');
+      setNewPw('');
+      setConfirmPw('');
+      setShowCurPw(false);
+      setShowNewPw(false);
+      setShowConfirmPw(false);
+      setPwMsg({ kind: 'ok', text: t.passwordChanged });
+    } catch (err) {
+      setPwMsg({
+        kind: 'err',
+        text:
+          err instanceof ApiError && err.isUnsupported
+            ? t.serverUpdateRequired
+            : err instanceof Error
+              ? err.message
+              : 'Failed to change password',
+      });
+    } finally {
+      setPwBusy(false);
+    }
+  }
+
+  useEffect(() => {
     if (desktop && activeTab === 'autodnd') {
       void refreshActiveApps();
     }
@@ -305,7 +530,12 @@ export function SettingsModal({
         if (cancelled) return;
         setStorageMsg({
           kind: 'err',
-          text: err instanceof Error ? err.message : 'Failed to load settings',
+          text:
+            err instanceof ApiError && err.isUnsupported
+              ? t.serverUpdateRequired
+              : err instanceof Error
+                ? err.message
+                : 'Failed to load settings',
         });
       })
       .finally(() => {
@@ -335,7 +565,12 @@ export function SettingsModal({
     } catch (err) {
       setStorageMsg({
         kind: 'err',
-        text: err instanceof Error ? err.message : 'Failed to save storage limit',
+        text:
+          err instanceof ApiError && err.isUnsupported
+            ? t.serverUpdateRequired
+            : err instanceof Error
+              ? err.message
+              : 'Failed to save storage limit',
       });
     } finally {
       setStorageSaving(false);
@@ -376,21 +611,25 @@ export function SettingsModal({
       items: [
         { id: 'general', label: t.stGeneral, icon: SlidersHorizontal },
         ...(desktop
-          ? [
-              { id: 'host' as SettingsTab, label: t.stSelfHost, icon: Server },
-              { id: 'updates' as SettingsTab, label: t.stUpdates, icon: Download },
-            ]
+          ? [{ id: 'host' as SettingsTab, label: t.stSelfHost, icon: Server }]
+          : []),
+        ...(nativeApp
+          ? [{ id: 'updates' as SettingsTab, label: t.stUpdates, icon: Download }]
           : []),
       ],
     },
-    ...(desktop
+    ...(nativeApp
       ? [
           {
             label: t.sgOverlay,
             items: [
               { id: 'overlay' as SettingsTab, label: t.stOverlay, icon: Monitor },
-              { id: 'hotkeys' as SettingsTab, label: t.stHotkeys, icon: Keyboard },
-              { id: 'autodnd' as SettingsTab, label: t.stAutoDnd, icon: Gamepad2 },
+              ...(desktop
+                ? [
+                    { id: 'hotkeys' as SettingsTab, label: t.stHotkeys, icon: Keyboard },
+                    { id: 'autodnd' as SettingsTab, label: t.stAutoDnd, icon: Gamepad2 },
+                  ]
+                : []),
             ],
           },
         ]
@@ -398,6 +637,7 @@ export function SettingsModal({
     {
       label: t.sgAccount,
       items: [
+        { id: 'account' as SettingsTab, label: t.stAccount, icon: UserRound },
         { id: 'privacy', label: t.stPrivacy, icon: Shield },
         { id: 'profiles', label: t.stProfiles, icon: Server },
       ],
@@ -542,8 +782,20 @@ export function SettingsModal({
     setAutostartBusy(true);
     try {
       const next = !autostart;
-      await setDesktopAutostart(next);
+      await setDesktopAutostart(next, Boolean(settings.startMinimized));
       setAutostart(next);
+    } finally {
+      setAutostartBusy(false);
+    }
+  }
+
+  async function handleToggleStartMinimized() {
+    const next = !settings.startMinimized;
+    update({ startMinimized: next });
+    if (!autostart) return;
+    setAutostartBusy(true);
+    try {
+      await setDesktopAutostart(true, next);
     } finally {
       setAutostartBusy(false);
     }
@@ -580,20 +832,66 @@ export function SettingsModal({
 
   async function handleTestOverlay() {
     if (!sampleMeme) return;
-    await triggerDesktopOverlay(
-      {
-        mediaUrl: resolveMediaUrl(sampleMeme.media_url),
-        mediaKind: sampleMeme.media_kind,
-        senderName: user.display_name,
-        title: sampleMeme.title,
-        caption: 'Overlay test',
-        volume: settings.volume,
-        imageDurationMs: settings.imageDurationMs,
-        scale: settings.scale,
-        opacity: settings.opacity,
-      },
-      settings.position
-    );
+    const payload = {
+      mediaUrl: resolveMediaUrl(sampleMeme.media_url),
+      mediaKind: sampleMeme.media_kind,
+      senderName: user.display_name,
+      title: sampleMeme.title,
+      caption: 'Overlay test',
+      volume: settings.volume,
+      imageDurationMs: settings.imageDurationMs,
+      scale: settings.scale,
+      opacity: settings.opacity,
+    };
+    if (mobile && hasAndroidOverlayBridge()) {
+      if (!canAndroidDrawOverlays()) {
+        requestAndroidNotificationPermission();
+        requestAndroidOverlayPermission();
+        return;
+      }
+      showAndroidTestOverlay(payload);
+      return;
+    }
+    await triggerDesktopOverlay(payload, settings.position);
+  }
+
+  function extractErrorMessage(err: unknown, fallback: string): string {
+    if (typeof err === 'string' && err.trim()) return err.trim();
+    if (err instanceof Error && err.message.trim()) return err.message.trim();
+    if (err && typeof err === 'object' && 'message' in err) {
+      const msg = (err as { message?: unknown }).message;
+      if (typeof msg === 'string' && msg.trim()) return msg.trim();
+    }
+    return fallback;
+  }
+
+  function updateStageLabel(stage: UpdateStage): string {
+    switch (stage) {
+      case 'connecting':
+        return t.updateStageConnecting;
+      case 'downloading':
+        return t.updateStageDownloading;
+      case 'verifying':
+        return t.updateStageVerifying;
+      case 'preparing':
+        return t.updateStagePreparing;
+      case 'restarting':
+        return mobile ? t.updateStageRestartingMobile : t.updateStageRestarting;
+    }
+  }
+
+  function updateStepIndex(stage: UpdateStage): number {
+    switch (stage) {
+      case 'connecting':
+        return 0;
+      case 'downloading':
+        return 1;
+      case 'verifying':
+        return 2;
+      case 'preparing':
+      case 'restarting':
+        return 3;
+    }
   }
 
   async function handleCheckUpdates() {
@@ -610,7 +908,7 @@ export function SettingsModal({
       setUpdateInfo(info);
       onUpdateInfoFound?.(info);
     } catch (err) {
-      setUpdateError(err instanceof Error ? err.message : 'Failed to check updates');
+      setUpdateError(extractErrorMessage(err, t.updateCheckFailed));
     } finally {
       setCheckingUpdate(false);
     }
@@ -620,19 +918,32 @@ export function SettingsModal({
     if (!updateInfo?.downloadUrl) return;
     setInstallingUpdate(true);
     setUpdateError(null);
+    setUpdateProgress({
+      stage: 'connecting',
+      downloaded: 0,
+      total: null,
+      percent: null,
+    });
     try {
       await installDesktopUpdate(updateInfo.downloadUrl);
+      if (mobile) {
+        window.setTimeout(() => {
+          setInstallingUpdate(false);
+          setUpdateProgress(null);
+        }, 1200);
+      }
     } catch (err) {
-      setUpdateError(err instanceof Error ? err.message : 'Failed to install update');
+      setUpdateError(extractErrorMessage(err, t.updateInstallFailed));
       setInstallingUpdate(false);
+      setUpdateProgress(null);
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-      <div className="w-full max-w-[760px] h-[590px] max-h-[88vh] flex flex-col bg-[#0A0A0A] border border-[#262626] rounded-xl overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-0 sm:p-4">
+      <div className="w-full h-full sm:max-w-[760px] sm:h-[590px] sm:max-h-[88vh] flex flex-col bg-[#0A0A0A] sm:border border-[#262626] rounded-none sm:rounded-xl overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#1E1E1E] shrink-0">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#1E1E1E] shrink-0 modal-safe-top">
           <span className="text-[15px] font-semibold text-white">{t.settings}</span>
           <button
             type="button"
@@ -646,7 +957,7 @@ export function SettingsModal({
 
         {/* Fixed 2-column body: Grouped sidebar + Right scrolling pane */}
         <div className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden">
-          <nav className="sm:w-52 shrink-0 bg-[#050505] border-b sm:border-b-0 sm:border-r border-[#1A1A1A] p-2.5 sm:p-3 flex sm:flex-col gap-3 sm:gap-3.5 overflow-x-auto sm:overflow-y-auto">
+          <nav className="sm:w-52 shrink-0 bg-[#050505] border-b sm:border-b-0 sm:border-r border-[#1A1A1A] px-3 py-2 sm:p-3 flex sm:flex-col gap-1.5 sm:gap-3.5 overflow-x-auto sm:overflow-y-auto no-scrollbar">
             {tabGroups.map((group) => (
               <div key={group.label} className="flex sm:flex-col gap-1 shrink-0">
                 <div className="hidden sm:block text-[10px] font-mono-ui uppercase tracking-[0.14em] text-[#555555] px-2.5 pb-0.5">
@@ -710,11 +1021,136 @@ export function SettingsModal({
           </nav>
 
           {/* Tab body */}
-          <div className="flex-1 min-h-0 p-6 overflow-y-auto">
+          <div className="flex-1 min-h-0 p-4 sm:p-6 overflow-y-auto overflow-x-hidden modal-safe-bottom">
           <div key={activeTab} className="animate-tab-enter space-y-5">
-          {activeTab === 'overlay' && desktop && (
+          {activeTab === 'overlay' && nativeApp && (
             <>
-              {monitors.length > 1 && (
+              {mobile && hasAndroidOverlayBridge() && (
+                <div className="bg-black border border-[#262626] rounded-xl overflow-hidden divide-y divide-[#1A1A1A]">
+                  <button
+                    type="button"
+                    onClick={() => update({ backgroundService: settings.backgroundService === false })}
+                    className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-[#0D0D0D] transition-colors duration-75"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[13px] font-semibold text-white">
+                          {t.androidServiceTitle}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono-ui uppercase tracking-wider border ${
+                            androidServiceActive
+                              ? 'bg-white/10 border-white/30 text-white'
+                              : 'bg-[#111111] border-[#262626] text-[#777777]'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              androidServiceActive ? 'bg-white' : 'bg-[#555555]'
+                            }`}
+                          />
+                          {androidServiceActive ? t.androidServiceActive : t.androidServiceStopped}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[#777777] mt-1">
+                        {t.androidServiceHint}
+                      </div>
+                    </div>
+                    <span
+                      className={`w-10 h-5 rounded-full p-0.5 transition-colors duration-75 flex items-center shrink-0 ${
+                        settings.backgroundService !== false
+                          ? 'bg-white justify-end'
+                          : 'bg-[#222222] justify-start'
+                      }`}
+                    >
+                      <span
+                        className={`w-4 h-4 rounded-full ${
+                          settings.backgroundService !== false ? 'bg-black' : 'bg-[#888888]'
+                        }`}
+                      />
+                    </span>
+                  </button>
+
+                  <div className="p-3.5 sm:px-4 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-medium text-[#EDEDED]">
+                        {t.androidOverlayPermTitle}
+                      </div>
+                      <div className="text-[11px] text-[#777777] mt-0.5">
+                        {t.androidOverlayPermHint}
+                      </div>
+                    </div>
+                    {androidOverlayAllowed ? (
+                      <span className="h-8 px-3 rounded-lg bg-[#141414] border border-[#2E2E2E] text-[12px] font-mono-ui text-white inline-flex items-center gap-1.5 shrink-0">
+                        <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
+                        <span>{t.androidOverlayPermGranted}</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => requestAndroidOverlayPermission()}
+                        className="h-8 px-3.5 rounded-lg bg-white hover:bg-[#E5E5E5] text-black text-[12px] font-semibold shrink-0 transition-all duration-75"
+                      >
+                        {t.androidOverlayPermGrant}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="p-3.5 sm:px-4 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-medium text-[#EDEDED] inline-flex items-center gap-1.5">
+                        <Bell className="w-3.5 h-3.5 text-[#AAAAAA]" strokeWidth={2.2} />
+                        <span>{t.androidNotifPermTitle}</span>
+                      </div>
+                      <div className="text-[11px] text-[#777777] mt-0.5">
+                        {t.androidNotifPermHint}
+                      </div>
+                    </div>
+                    {androidNotifAllowed ? (
+                      <span className="h-8 px-3 rounded-lg bg-[#141414] border border-[#2E2E2E] text-[12px] font-mono-ui text-white inline-flex items-center gap-1.5 shrink-0">
+                        <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
+                        <span>{t.androidOverlayPermGranted}</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => requestAndroidNotificationPermission()}
+                        className="h-8 px-3.5 rounded-lg bg-white hover:bg-[#E5E5E5] text-black text-[12px] font-semibold shrink-0 transition-all duration-75"
+                      >
+                        {t.androidOverlayPermGrant}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="p-3.5 sm:px-4 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-medium text-[#EDEDED] inline-flex items-center gap-1.5">
+                        <Power className="w-3.5 h-3.5 text-[#AAAAAA]" strokeWidth={2.2} />
+                        <span>{t.androidBatteryTitle}</span>
+                      </div>
+                      <div className="text-[11px] text-[#777777] mt-0.5">
+                        {t.androidBatteryHint}
+                      </div>
+                    </div>
+                    {androidBatteryFree ? (
+                      <span className="h-8 px-3 rounded-lg bg-[#141414] border border-[#2E2E2E] text-[12px] font-mono-ui text-white inline-flex items-center gap-1.5 shrink-0">
+                        <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
+                        <span>{t.androidBatteryOk}</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => requestAndroidIgnoreBatteryOptimizations()}
+                        className="h-8 px-3.5 rounded-lg border border-[#333333] hover:border-[#666666] bg-[#141414] text-white text-[12px] font-medium shrink-0 transition-all duration-75"
+                      >
+                        {t.androidBatteryAllow}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {desktop && monitors.length > 1 && (
                 <div className="space-y-2">
                   <div className="flex items-center gap-2 text-[12px] font-mono-ui uppercase tracking-wider text-[#888888]">
                     <Monitor className="w-4 h-4" strokeWidth={2.2} />
@@ -760,59 +1196,241 @@ export function SettingsModal({
                 </div>
               )}
 
-              <div className="flex items-center justify-between">
-                <span className="text-[12px] font-mono-ui uppercase tracking-wider text-[#888888]">
-                  {t.screenCorner}
-                </span>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[12px] font-mono-ui uppercase tracking-wider text-[#888888] shrink-0">
+                    {t.screenCorner}
+                  </span>
+                  <span className="text-[11px] font-mono-ui px-2 py-0.5 rounded bg-[#141414] border border-[#2A2A2A] text-white truncate">
+                    {positionLabel(t, settings.position)}
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={handleTestOverlay}
                   disabled={!sampleMeme}
-                  className="inline-flex items-center gap-1.5 h-8 px-3 text-[12px] font-semibold bg-white hover:bg-[#E5E5E5] active:scale-[0.98] disabled:opacity-40 text-black rounded-lg transition-all duration-75"
+                  className="inline-flex items-center gap-1.5 h-8 px-3 text-[12px] font-semibold bg-white hover:bg-[#E5E5E5] active:scale-[0.98] disabled:opacity-40 text-black rounded-lg shrink-0 transition-all duration-75"
                 >
                   <Play className="w-3.5 h-3.5" strokeWidth={2} />
                   <span>{t.testOverlay}</span>
                 </button>
               </div>
 
-              {/* Visual 16:9 Monitor Position Picker */}
-              <div className="relative aspect-video w-full bg-black border border-[#2A2A2A] rounded-xl overflow-hidden">
-                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <span className="text-[11px] font-mono-ui uppercase tracking-[0.2em] text-[#2A2A2A]">
-                    {t.screenPreview}
-                  </span>
-                </div>
-                {POSITION_SQUARES.map((sq) => {
-                  const active = settings.position === sq.id;
-                  return (
+              {mobile ? (
+                /* Vertical Smartphone Position Picker (7 zones) */
+                <div className="flex justify-center py-1">
+                  <div className="relative w-[224px] aspect-[9/16] bg-black border-2 border-[#2C2C2C] rounded-[30px] overflow-hidden shadow-[0_0_40px_rgba(0,0,0,0.65)]">
+                    {/* Top camera pill */}
+                    <div className="absolute top-2.5 left-1/2 -translate-x-1/2 w-14 h-3 rounded-full bg-[#161616] border border-[#262626] pointer-events-none" />
+                    {/* Watermark */}
+                    {settings.position === 'random' ? (
+                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-black text-[11px] font-mono-ui font-semibold shadow-[0_0_24px_rgba(255,255,255,0.2)]">
+                          <Dices className="w-3.5 h-3.5" strokeWidth={2.3} />
+                          <span>{t.posRandom}</span>
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                        <span className="text-[10px] font-mono-ui uppercase tracking-[0.22em] text-[#222222]">
+                          {t.phonePreview}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Top row */}
+                    <div
+                      className={`absolute top-8 inset-x-3 grid grid-cols-3 gap-1.5 transition-opacity duration-100 ${
+                        settings.position === 'random' ? 'opacity-45 hover:opacity-100' : ''
+                      }`}
+                    >
+                      {PHONE_TOP_POSITIONS.map((pos) => {
+                        const active = settings.position === pos;
+                        return (
+                          <button
+                            key={pos}
+                            type="button"
+                            onClick={() => update({ position: pos })}
+                            aria-label={positionLabel(t, pos)}
+                            style={
+                              active
+                                ? {
+                                    opacity: settings.opacity,
+                                    transform: `scale(${Math.max(0.85, Math.min(1.12, settings.scale))})`,
+                                  }
+                                : undefined
+                            }
+                            className={`h-11 rounded-lg border transition-all duration-75 flex items-center justify-center ${
+                              active
+                                ? 'bg-white border-white shadow-[0_0_20px_rgba(255,255,255,0.22)] z-10'
+                                : 'bg-[#111111] border-[#303030] hover:border-[#666666]'
+                            }`}
+                          >
+                            <span
+                              className={`w-5 h-1 rounded-full ${
+                                active ? 'bg-black/70' : 'bg-[#333333]'
+                              }`}
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Center zone */}
                     <button
-                      key={sq.id}
                       type="button"
-                      onClick={() => update({ position: sq.id })}
-                      aria-label={sq.id}
+                      onClick={() => update({ position: 'center' })}
+                      aria-label={positionLabel(t, 'center')}
                       style={
-                        active
+                        settings.position === 'center'
                           ? {
                               opacity: settings.opacity,
-                              transform: `${sq.id === 'center' ? 'translate(-50%, -50%) ' : ''}scale(${Math.max(0.7, Math.min(1.25, settings.scale))})`,
+                              transform: `scale(${Math.max(0.8, Math.min(1.18, settings.scale))})`,
                             }
                           : undefined
                       }
-                      className={`absolute w-16 h-11 rounded-lg border transition-all duration-75 flex items-center justify-center ${sq.className} ${
-                        active
-                          ? 'bg-white border-white shadow-[0_0_24px_rgba(255,255,255,0.2)]'
-                          : 'bg-[#111111] border-[#333333] hover:border-[#666666] hover:bg-[#1A1A1A]'
+                      className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[112px] h-14 rounded-xl border transition-all duration-75 flex items-center justify-center ${
+                        settings.position === 'center'
+                          ? 'bg-white border-white shadow-[0_0_24px_rgba(255,255,255,0.22)] z-10'
+                          : settings.position === 'random'
+                            ? 'bg-[#111111] border-[#303030] opacity-25 hover:opacity-100'
+                            : 'bg-[#111111] border-[#303030] hover:border-[#666666]'
                       }`}
                     >
                       <span
-                        className={`w-6 h-1 rounded-full ${
-                          active ? 'bg-black/70' : 'bg-[#333333]'
+                        className={`w-8 h-1 rounded-full ${
+                          settings.position === 'center' ? 'bg-black/70' : 'bg-[#333333]'
                         }`}
                       />
                     </button>
-                  );
-                })}
-              </div>
+
+                    {/* Bottom row */}
+                    <div
+                      className={`absolute bottom-7 inset-x-3 grid grid-cols-3 gap-1.5 transition-opacity duration-100 ${
+                        settings.position === 'random' ? 'opacity-45 hover:opacity-100' : ''
+                      }`}
+                    >
+                      {PHONE_BOTTOM_POSITIONS.map((pos) => {
+                        const active = settings.position === pos;
+                        return (
+                          <button
+                            key={pos}
+                            type="button"
+                            onClick={() => update({ position: pos })}
+                            aria-label={positionLabel(t, pos)}
+                            style={
+                              active
+                                ? {
+                                    opacity: settings.opacity,
+                                    transform: `scale(${Math.max(0.85, Math.min(1.12, settings.scale))})`,
+                                  }
+                                : undefined
+                            }
+                            className={`h-11 rounded-lg border transition-all duration-75 flex items-center justify-center ${
+                              active
+                                ? 'bg-white border-white shadow-[0_0_20px_rgba(255,255,255,0.22)] z-10'
+                                : 'bg-[#111111] border-[#303030] hover:border-[#666666]'
+                            }`}
+                          >
+                            <span
+                              className={`w-5 h-1 rounded-full ${
+                                active ? 'bg-black/70' : 'bg-[#333333]'
+                              }`}
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Home indicator bar */}
+                    <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 w-16 h-1 rounded-full bg-[#333333] pointer-events-none" />
+                  </div>
+                </div>
+              ) : (
+                /* Visual 16:9 Monitor Position Picker (7 zones) */
+                <div className="relative aspect-video w-full bg-black border border-[#2A2A2A] rounded-xl overflow-hidden">
+                  {settings.position === 'random' ? (
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-black text-[12px] font-mono-ui font-semibold shadow-[0_0_24px_rgba(255,255,255,0.2)]">
+                        <Dices className="w-4 h-4" strokeWidth={2.3} />
+                        <span>{t.posRandom}</span>
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                      <span className="text-[11px] font-mono-ui uppercase tracking-[0.2em] text-[#2A2A2A]">
+                        {t.screenPreview}
+                      </span>
+                    </div>
+                  )}
+                  {DESKTOP_POSITION_SQUARES.map((sq) => {
+                    const active = settings.position === sq.id;
+                    return (
+                      <button
+                        key={sq.id}
+                        type="button"
+                        onClick={() => update({ position: sq.id })}
+                        aria-label={positionLabel(t, sq.id)}
+                        title={positionLabel(t, sq.id)}
+                        style={
+                          active
+                            ? {
+                                opacity: settings.opacity,
+                                transform: `scale(${Math.max(0.7, Math.min(1.25, settings.scale))})`,
+                              }
+                            : undefined
+                        }
+                        className={`absolute w-16 h-11 rounded-lg border transition-all duration-75 flex items-center justify-center ${sq.className} ${
+                          active
+                            ? 'bg-white border-white shadow-[0_0_24px_rgba(255,255,255,0.2)]'
+                            : settings.position === 'random'
+                              ? 'bg-[#111111] border-[#333333] opacity-40 hover:opacity-100 hover:border-[#666666]'
+                              : 'bg-[#111111] border-[#333333] hover:border-[#666666] hover:bg-[#1A1A1A]'
+                        }`}
+                      >
+                        <span
+                          className={`w-6 h-1 rounded-full ${
+                            active ? 'bg-black/70' : 'bg-[#333333]'
+                          }`}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  update({
+                    position: settings.position === 'random' ? lastFixedPosRef.current : 'random',
+                  })
+                }
+                className="w-full flex items-center justify-between py-3 px-4 bg-black border border-[#222222] hover:border-[#444444] rounded-lg transition-colors duration-75 text-left gap-3"
+              >
+                <div>
+                  <div className="inline-flex items-center gap-2 text-[13px] text-[#EDEDED]">
+                    <Dices className="w-4 h-4 text-[#AAAAAA]" strokeWidth={2.2} />
+                    <span>{t.randomPositionTitle}</span>
+                  </div>
+                  <div className="text-[11px] text-[#666666] mt-0.5 pl-6">
+                    {t.randomPositionHint}
+                  </div>
+                </div>
+                <span
+                  className={`w-10 h-5 rounded-full p-0.5 transition-colors duration-75 flex items-center shrink-0 ${
+                    settings.position === 'random'
+                      ? 'bg-white justify-end'
+                      : 'bg-[#222222] justify-start'
+                  }`}
+                >
+                  <span
+                    className={`w-4 h-4 rounded-full ${
+                      settings.position === 'random' ? 'bg-black' : 'bg-[#888888]'
+                    }`}
+                  />
+                </span>
+              </button>
 
               <div className="bg-black border border-[#1E1E1E] rounded-xl p-4 space-y-3.5">
                 <div className="text-[11px] font-mono-ui uppercase tracking-wider text-[#777777]">
@@ -947,11 +1565,15 @@ export function SettingsModal({
               >
                 <div>
                   <div className="inline-flex items-center gap-2 text-[13px] text-[#EDEDED]">
-                    <MousePointerClick className="w-4 h-4 text-[#AAAAAA]" strokeWidth={2.2} />
-                    <span>{t.clickToDismiss}</span>
+                    {mobile ? (
+                      <Hand className="w-4 h-4 text-[#AAAAAA]" strokeWidth={2.2} />
+                    ) : (
+                      <MousePointerClick className="w-4 h-4 text-[#AAAAAA]" strokeWidth={2.2} />
+                    )}
+                    <span>{mobile ? t.clickToDismissMobile : t.clickToDismiss}</span>
                   </div>
                   <div className="text-[11px] text-[#666666] mt-0.5 pl-6">
-                    {t.clickToDismissHint}
+                    {mobile ? t.clickToDismissHintMobile : t.clickToDismissHint}
                   </div>
                 </div>
                 <span
@@ -1043,7 +1665,7 @@ export function SettingsModal({
                       setManualProc('');
                     }
                   }}
-                  placeholder={t.addProcessPlaceholder}
+                  placeholder={linux ? t.addProcessPlaceholderLinux : t.addProcessPlaceholder}
                   className="flex-1 h-10 px-3.5 bg-black border border-[#262626] focus:border-[#666666] rounded-lg text-[13px] font-mono-ui text-white outline-none"
                 />
                 <button
@@ -1163,7 +1785,7 @@ export function SettingsModal({
             />
           )}
 
-          {activeTab === 'updates' && desktop && (
+          {activeTab === 'updates' && nativeApp && (
             <div className="space-y-4">
               <div className="flex items-center justify-between py-3 px-4 bg-black border border-[#1E1E1E] rounded-lg gap-3">
                 <div className="flex items-center gap-3">
@@ -1208,8 +1830,18 @@ export function SettingsModal({
               </div>
 
               {updateError && (
-                <div className="text-[13px] text-[#FF5F5F] bg-[#1A0909] border border-[#3B1515] rounded-lg px-4 py-2.5">
-                  {updateError}
+                <div className="text-[13px] text-[#FF5F5F] bg-[#1A0909] border border-[#3B1515] rounded-lg px-4 py-2.5 space-y-2">
+                  <div className="break-words">{updateError}</div>
+                  {updateInfo?.htmlUrl && (
+                    <button
+                      type="button"
+                      onClick={() => openReleasePage(updateInfo.htmlUrl).catch(() => {})}
+                      className="inline-flex items-center gap-1.5 text-[12px] font-mono-ui text-[#DDDDDD] hover:text-white underline underline-offset-2 transition-colors duration-75"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" strokeWidth={2} />
+                      <span>{t.openReleaseGithub}</span>
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -1232,15 +1864,98 @@ export function SettingsModal({
 
                   {updateInfo.updateAvailable &&
                     (updateInfo.downloadUrl ? (
-                      <button
-                        type="button"
-                        onClick={handleInstallUpdate}
-                        disabled={installingUpdate}
-                        className="w-full h-10 bg-white hover:bg-[#E5E5E5] disabled:opacity-50 text-black text-[13px] font-semibold rounded-lg inline-flex items-center justify-center gap-2 transition-all duration-75"
-                      >
-                        <Download className="w-4 h-4" strokeWidth={2} />
-                        <span>{installingUpdate ? t.installing : t.downloadInstall}</span>
-                      </button>
+                      installingUpdate && updateProgress ? (
+                        <div className="pt-3 border-t border-[#1E1E1E] space-y-3">
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-[12px] font-medium text-white">
+                              {updateStageLabel(updateProgress.stage)}
+                            </span>
+                            <span className="text-[11px] font-mono-ui text-[#AAAAAA] shrink-0">
+                              {updateProgress.downloaded > 0
+                                ? `${formatBytes(updateProgress.downloaded)}${
+                                    updateProgress.total
+                                      ? ` / ${formatBytes(updateProgress.total)}`
+                                      : ''
+                                  }${
+                                    updateProgress.percent !== null
+                                      ? ` · ${updateProgress.percent}%`
+                                      : ''
+                                  }`
+                                : updateProgress.percent !== null
+                                  ? `${updateProgress.percent}%`
+                                  : ''}
+                            </span>
+                          </div>
+
+                          <div className="h-1.5 w-full rounded-full bg-[#1A1A1A] overflow-hidden">
+                            {updateProgress.percent !== null ? (
+                              <div
+                                className="h-full bg-white rounded-full transition-[width] duration-150 ease-out"
+                                style={{ width: `${updateProgress.percent}%` }}
+                              />
+                            ) : (
+                              <div className="h-full w-1/3 bg-white/80 rounded-full animate-pulse" />
+                            )}
+                          </div>
+
+                          <div className="space-y-1.5">
+                            {(
+                              [
+                                t.updateStageConnecting,
+                                t.updateStageDownloading,
+                                t.updateStageVerifying,
+                                updateProgress.stage === 'restarting'
+                                  ? mobile
+                                    ? t.updateStageRestartingMobile
+                                    : t.updateStageRestarting
+                                  : mobile
+                                    ? t.updateStepInstallMobile
+                                    : t.updateStepInstall,
+                              ] as string[]
+                            ).map((label, idx) => {
+                              const currentIdx = updateStepIndex(updateProgress.stage);
+                              const done = idx < currentIdx;
+                              const active = idx === currentIdx;
+                              return (
+                                <div
+                                  key={idx}
+                                  className={`flex items-center gap-2 text-[12px] ${
+                                    active
+                                      ? 'text-white'
+                                      : done
+                                        ? 'text-[#AAAAAA]'
+                                        : 'text-[#555555]'
+                                  }`}
+                                >
+                                  <span className="w-3.5 h-3.5 flex items-center justify-center shrink-0">
+                                    {done ? (
+                                      <Check className="w-3.5 h-3.5 text-white" strokeWidth={2.5} />
+                                    ) : active ? (
+                                      <Loader2
+                                        className="w-3.5 h-3.5 text-white animate-spin"
+                                        strokeWidth={2.2}
+                                      />
+                                    ) : (
+                                      <span className="w-1.5 h-1.5 rounded-full bg-[#3A3A3A]" />
+                                    )}
+                                  </span>
+                                  <span>{label}</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handleInstallUpdate}
+                          disabled={installingUpdate}
+                          className="w-full h-10 bg-white hover:bg-[#E5E5E5] disabled:opacity-50 text-black text-[13px] font-semibold rounded-lg inline-flex items-center justify-center gap-2 transition-all duration-75"
+                        >
+                          <Download className="w-4 h-4" strokeWidth={2} />
+                          <span>{installingUpdate ? t.installing : t.downloadInstall}</span>
+                        </button>
+                      )
                     ) : (
                       <div className="text-[12px] text-[#888888]">{t.noExeAsset}</div>
                     ))}
@@ -1312,28 +2027,285 @@ export function SettingsModal({
                     </span>
                   </button>
 
+                  <div className="bg-black border border-[#222222] rounded-lg divide-y divide-[#1A1A1A] overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={handleToggleAutostart}
+                      disabled={autostartBusy}
+                      className="w-full flex items-center justify-between py-3 px-4 hover:bg-[#0D0D0D] transition-colors duration-75"
+                    >
+                      <span className="inline-flex items-center gap-2 text-[13px] text-[#EDEDED]">
+                        <Power className="w-4 h-4 text-[#AAAAAA]" strokeWidth={2.2} />
+                        <span>{linux ? t.autostartLinux : t.autostart}</span>
+                      </span>
+                      <span
+                        className={`w-10 h-5 rounded-full p-0.5 transition-colors duration-75 flex items-center ${
+                          autostart ? 'bg-white justify-end' : 'bg-[#222222] justify-start'
+                        }`}
+                      >
+                        <span
+                          className={`w-4 h-4 rounded-full ${autostart ? 'bg-black' : 'bg-[#888888]'}`}
+                        />
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleToggleStartMinimized}
+                      disabled={autostartBusy || !autostart}
+                      className={`w-full flex items-center justify-between py-3 px-4 text-left gap-3 transition-colors duration-75 ${
+                        autostart
+                          ? 'hover:bg-[#0D0D0D]'
+                          : 'opacity-45 cursor-not-allowed'
+                      }`}
+                    >
+                      <div>
+                        <div className="inline-flex items-center gap-2 text-[13px] text-[#EDEDED]">
+                          <Minimize2 className="w-4 h-4 text-[#AAAAAA]" strokeWidth={2.2} />
+                          <span>{t.startMinimized}</span>
+                        </div>
+                        <div className="text-[11px] text-[#666666] mt-0.5 pl-6">
+                          {t.startMinimizedHint}
+                        </div>
+                      </div>
+                      <span
+                        className={`w-10 h-5 rounded-full p-0.5 transition-colors duration-75 flex items-center shrink-0 ${
+                          settings.startMinimized && autostart
+                            ? 'bg-white justify-end'
+                            : 'bg-[#222222] justify-start'
+                        }`}
+                      >
+                        <span
+                          className={`w-4 h-4 rounded-full ${
+                            settings.startMinimized && autostart ? 'bg-black' : 'bg-[#888888]'
+                          }`}
+                        />
+                      </span>
+                    </button>
+                  </div>
+
                   <button
                     type="button"
-                    onClick={handleToggleAutostart}
-                    disabled={autostartBusy}
+                    onClick={() => void openConfigDir().catch(() => {})}
                     className="w-full flex items-center justify-between py-3 px-4 bg-black border border-[#222222] hover:border-[#444444] rounded-lg transition-colors duration-75"
                   >
                     <span className="inline-flex items-center gap-2 text-[13px] text-[#EDEDED]">
-                      <Power className="w-4 h-4 text-[#AAAAAA]" strokeWidth={2.2} />
-                      <span>{t.autostart}</span>
+                      <FolderOpen className="w-4 h-4 text-[#AAAAAA]" strokeWidth={2.2} />
+                      <span>{t.settingsFolder}</span>
                     </span>
-                    <span
-                      className={`w-10 h-5 rounded-full p-0.5 transition-colors duration-75 flex items-center ${
-                        autostart ? 'bg-white justify-end' : 'bg-[#222222] justify-start'
-                      }`}
-                    >
-                      <span
-                        className={`w-4 h-4 rounded-full ${autostart ? 'bg-black' : 'bg-[#888888]'}`}
-                      />
+                    <span className="text-[11px] font-mono-ui uppercase tracking-wider text-[#AAAAAA]">
+                      {t.openFolder}
                     </span>
                   </button>
                 </div>
               )}
+
+              <div className="sm:hidden pt-5 border-t border-[#1E1E1E] space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => openGithubRepo().catch(() => {})}
+                  className="w-full flex items-center justify-between py-3 px-4 bg-black border border-[#222222] hover:border-[#444444] rounded-lg transition-colors duration-75"
+                >
+                  <span className="inline-flex items-center gap-2 text-[13px] text-[#EDEDED]">
+                    <GithubIcon className="w-4 h-4 text-[#AAAAAA]" />
+                    <span>GitHub</span>
+                  </span>
+                  <ExternalLink className="w-3.5 h-3.5 text-[#777777]" strokeWidth={2.2} />
+                </button>
+                {onSignOut && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onSignOut();
+                    }}
+                    className="w-full flex items-center justify-between py-3 px-4 bg-black border border-[#3B1515] hover:bg-[#160B0B] rounded-lg transition-colors duration-75"
+                  >
+                    <span className="inline-flex items-center gap-2 text-[13px] text-[#FF7A7A]">
+                      <LogOut className="w-4 h-4" strokeWidth={2.2} />
+                      <span>{t.signOut}</span>
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'account' && (
+            <div className="space-y-5">
+              {/* Display name / nickname */}
+              <div className="p-5 bg-black border border-[#1E1E1E] rounded-xl space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[12px] font-mono-ui uppercase tracking-wider text-[#888888]">
+                    <UserRound className="w-4 h-4" strokeWidth={2.2} />
+                    <span>{t.displayName}</span>
+                  </div>
+                  <span className="text-[11px] font-mono-ui text-[#666666]">@{user.username}</span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={nickInput}
+                    onChange={(e) => {
+                      setNickInput(e.target.value);
+                      setNickMsg(null);
+                    }}
+                    maxLength={32}
+                    className="flex-1 min-w-0 h-10 px-3.5 bg-[#0A0A0A] border border-[#262626] focus:border-[#666666] rounded-lg text-[13px] text-white outline-none transition-colors duration-75"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveNickname()}
+                    disabled={nickBusy || nickInput.trim() === user.display_name}
+                    className="h-10 px-5 bg-white hover:bg-[#E5E5E5] active:scale-[0.98] disabled:opacity-40 text-black text-[13px] font-semibold rounded-lg shrink-0 transition-all duration-75"
+                  >
+                    {nickBusy ? t.loading : t.save}
+                  </button>
+                </div>
+                <div className="text-[11px] text-[#666666]">{t.displayNameHint}</div>
+
+                {nickMsg && (
+                  <div
+                    className={`text-[12px] rounded-lg px-3.5 py-2 border ${
+                      nickMsg.kind === 'ok'
+                        ? 'text-white bg-[#111111] border-[#333333]'
+                        : 'text-[#FF5F5F] bg-[#1A0909] border-[#3B1515]'
+                    }`}
+                  >
+                    {nickMsg.text}
+                  </div>
+                )}
+              </div>
+
+              {/* Password change */}
+              <div className="p-5 bg-black border border-[#1E1E1E] rounded-xl space-y-3.5">
+                <div className="flex items-center gap-2 text-[12px] font-mono-ui uppercase tracking-wider text-[#888888]">
+                  <Lock className="w-4 h-4" strokeWidth={2.2} />
+                  <span>{t.changePassword}</span>
+                </div>
+
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="block text-[11px] font-mono-ui uppercase tracking-wider text-[#666666] mb-1">
+                      {t.currentPassword}
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showCurPw ? 'text' : 'password'}
+                        value={curPw}
+                        onChange={(e) => {
+                          setCurPw(e.target.value);
+                          setPwMsg(null);
+                        }}
+                        autoComplete="current-password"
+                        className="w-full h-10 pl-3.5 pr-10 bg-[#0A0A0A] border border-[#262626] focus:border-[#666666] rounded-lg text-[13px] text-white outline-none transition-colors duration-75"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowCurPw((v) => !v)}
+                        aria-label={showCurPw ? t.hidePassword : t.showPassword}
+                        title={showCurPw ? t.hidePassword : t.showPassword}
+                        className="absolute right-0 top-0 h-10 w-10 flex items-center justify-center text-[#777777] hover:text-white transition-colors duration-75"
+                      >
+                        {showCurPw ? (
+                          <EyeOff className="w-4 h-4" strokeWidth={2.2} />
+                        ) : (
+                          <Eye className="w-4 h-4" strokeWidth={2.2} />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-mono-ui uppercase tracking-wider text-[#666666] mb-1">
+                        {t.newPassword}
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showNewPw ? 'text' : 'password'}
+                          value={newPw}
+                          onChange={(e) => {
+                            setNewPw(e.target.value);
+                            setPwMsg(null);
+                          }}
+                          autoComplete="new-password"
+                          minLength={8}
+                          className="w-full h-10 pl-3.5 pr-10 bg-[#0A0A0A] border border-[#262626] focus:border-[#666666] rounded-lg text-[13px] text-white outline-none transition-colors duration-75"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowNewPw((v) => !v)}
+                          aria-label={showNewPw ? t.hidePassword : t.showPassword}
+                          title={showNewPw ? t.hidePassword : t.showPassword}
+                          className="absolute right-0 top-0 h-10 w-10 flex items-center justify-center text-[#777777] hover:text-white transition-colors duration-75"
+                        >
+                          {showNewPw ? (
+                            <EyeOff className="w-4 h-4" strokeWidth={2.2} />
+                          ) : (
+                            <Eye className="w-4 h-4" strokeWidth={2.2} />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-mono-ui uppercase tracking-wider text-[#666666] mb-1">
+                        {t.confirmPassword}
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showConfirmPw ? 'text' : 'password'}
+                          value={confirmPw}
+                          onChange={(e) => {
+                            setConfirmPw(e.target.value);
+                            setPwMsg(null);
+                          }}
+                          autoComplete="new-password"
+                          minLength={8}
+                          className="w-full h-10 pl-3.5 pr-10 bg-[#0A0A0A] border border-[#262626] focus:border-[#666666] rounded-lg text-[13px] text-white outline-none transition-colors duration-75"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowConfirmPw((v) => !v)}
+                          aria-label={showConfirmPw ? t.hidePassword : t.showPassword}
+                          title={showConfirmPw ? t.hidePassword : t.showPassword}
+                          className="absolute right-0 top-0 h-10 w-10 flex items-center justify-center text-[#777777] hover:text-white transition-colors duration-75"
+                        >
+                          {showConfirmPw ? (
+                            <EyeOff className="w-4 h-4" strokeWidth={2.2} />
+                          ) : (
+                            <Eye className="w-4 h-4" strokeWidth={2.2} />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 pt-1">
+                  <span className="text-[11px] text-[#666666]">{t.changePasswordHint}</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleChangePassword()}
+                    disabled={pwBusy || !curPw || !newPw || !confirmPw}
+                    className="h-10 px-5 bg-white hover:bg-[#E5E5E5] active:scale-[0.98] disabled:opacity-40 text-black text-[13px] font-semibold rounded-lg shrink-0 transition-all duration-75"
+                  >
+                    {pwBusy ? t.loading : t.save}
+                  </button>
+                </div>
+
+                {pwMsg && (
+                  <div
+                    className={`text-[12px] rounded-lg px-3.5 py-2 border ${
+                      pwMsg.kind === 'ok'
+                        ? 'text-white bg-[#111111] border-[#333333]'
+                        : 'text-[#FF5F5F] bg-[#1A0909] border-[#3B1515]'
+                    }`}
+                  >
+                    {pwMsg.text}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

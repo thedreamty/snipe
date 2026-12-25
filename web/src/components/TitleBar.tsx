@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Copy, Download, Minus, Square, X } from 'lucide-react';
 import { SnipeLogo } from './SnipeLogo';
-import { isTauri, openGithubRepo } from '../lib/platform';
+import { isDesktopApp, openGithubRepo } from '../lib/platform';
 
 interface Props {
   wsConnected?: boolean;
@@ -21,8 +21,8 @@ export function GithubIcon({ className = 'w-4 h-4' }: { className?: string }) {
 }
 
 export function TitleBar({
-  wsConnected = false,
-  showStatus = false,
+  wsConnected: _wsConnected = false,
+  showStatus: _showStatus = false,
   updateVersion = null,
   updateLabel = 'Update v',
   updateTitle = 'New version available — click to update',
@@ -31,7 +31,7 @@ export function TitleBar({
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isDesktopApp()) return;
     let active = true;
     import('@tauri-apps/api/window').then(async ({ getCurrentWindow }) => {
       const win = getCurrentWindow();
@@ -50,7 +50,7 @@ export function TitleBar({
     };
   }, []);
 
-  if (!isTauri()) return null;
+  if (!isDesktopApp()) return null;
 
   async function handleMinimize() {
     const { getCurrentWindow } = await import('@tauri-apps/api/window');
@@ -74,6 +74,7 @@ export function TitleBar({
     >
       <div
         data-tauri-drag-region
+        onDoubleClick={handleToggleMax}
         className="flex items-center gap-3 pl-4 h-full flex-1 min-w-0"
       >
         <div data-tauri-drag-region className="flex items-center gap-2.5 pointer-events-none">
@@ -82,14 +83,6 @@ export function TitleBar({
             SNIPE
           </span>
         </div>
-        {showStatus && (
-          <div className="pointer-events-none inline-flex items-center gap-1.5 text-[10px] font-mono-ui uppercase tracking-wider text-[#888888] border border-[#222222] rounded-full px-2 py-0.5 leading-none">
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${wsConnected ? 'bg-white' : 'bg-[#444444]'}`}
-            />
-            <span>{wsConnected ? 'LIVE' : 'SYNC'}</span>
-          </div>
-        )}
       </div>
 
       <div className="flex items-center h-full">

@@ -1,9 +1,15 @@
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod audio_session;
+mod config_store;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod local_host;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod processes;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod tray;
 mod updater;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::{
     collections::VecDeque,
     str::FromStr,
@@ -13,16 +19,23 @@ use std::{
     },
 };
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use serde::{Deserialize, Serialize};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WindowEvent,
 };
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-const OVERLAY_W: i32 = 460;
-const OVERLAY_H: i32 = 380;
-const MARGIN: i32 = 16;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod desktop_core {
+    use super::*;
+
+pub const OVERLAY_W: i32 = 460;
+pub const OVERLAY_H: i32 = 380;
+pub const MARGIN: i32 = 16;
 
 pub(crate) struct DndState(pub AtomicBool);
 struct ClickToCloseState(AtomicBool);
@@ -128,6 +141,25 @@ pub struct OverlayAppearanceEvent {
     pub position: String,
 }
 
+fn random_unit_pair() -> (f64, f64) {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    let h1 = RandomState::new().build_hasher().finish();
+    let h2 = RandomState::new().build_hasher().finish();
+    let fx = (h1 as f64) / (u64::MAX as f64);
+    let fy = (h2 as f64) / (u64::MAX as f64);
+    (fx.clamp(0.0, 1.0), fy.clamp(0.0, 1.0))
+}
+
+fn resolve_random_position(position: &str) -> String {
+    if position == "random" {
+        let (fx, fy) = random_unit_pair();
+        format!("random:{:.4}:{:.4}", fx, fy)
+    } else {
+        position.to_string()
+    }
+}
+
 fn compute_overlay_rect(
     window: &tauri::WebviewWindow,
     monitor_name: Option<&str>,
@@ -160,10 +192,20 @@ fn compute_overlay_rect(
     let w = (logical_w * scale) as i32;
     let h = (logical_h * scale) as i32;
     let margin = (MARGIN as f64 * scale) as i32;
+    let top_margin = if cfg!(target_os = "linux") {
+        (40.0 * scale) as i32
+    } else {
+        margin
+    };
 
     let (x, y) = match position {
-        "top-left" => (pos.x + margin, pos.y + margin),
+        "top-left" => (pos.x + margin, pos.y + top_margin),
+        "top-center" => (pos.x + (size.width as i32 - w) / 2, pos.y + top_margin),
         "bottom-left" => (pos.x + margin, pos.y + size.height as i32 - h - margin * 2),
+        "bottom-center" => (
+            pos.x + (size.width as i32 - w) / 2,
+            pos.y + size.height as i32 - h - margin * 2,
+        ),
         "bottom-right" => (
             pos.x + size.width as i32 - w - margin,
             pos.y + size.height as i32 - h - margin * 2,
@@ -172,7 +214,23 @@ fn compute_overlay_rect(
             pos.x + (size.width as i32 - w) / 2,
             pos.y + (size.height as i32 - h) / 2,
         ),
-        _ => (pos.x + size.width as i32 - w - margin, pos.y + margin),
+        p if p == "random" || p.starts_with("random:") => {
+            let (fx, fy) = if let Some(rest) = p.strip_prefix("random:") {
+                let mut parts = rest.split(':');
+                let px = parts.next().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.5);
+                let py = parts.next().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.5);
+                (px.clamp(0.0, 1.0), py.clamp(0.0, 1.0))
+            } else {
+                random_unit_pair()
+            };
+            let max_x = (size.width as i32 - w - margin * 2).max(0);
+            let max_y = (size.height as i32 - h - top_margin - margin * 2).max(0);
+            (
+                pos.x + margin + (max_x as f64 * fx).round() as i32,
+                pos.y + top_margin + (max_y as f64 * fy).round() as i32,
+            )
+        }
+        _ => (pos.x + size.width as i32 - w - margin, pos.y + top_margin),
     };
     Some((x, y, w, h))
 }
@@ -239,7 +297,6 @@ fn hide_overlay_completely(window: &tauri::WebviewWindow) {
 
 #[cfg(not(target_os = "windows"))]
 fn hide_overlay_completely(window: &tauri::WebviewWindow) {
-    set_overlay_ex_style(window, true);
     let _ = window.hide();
 }
 
@@ -287,6 +344,27 @@ fn show_overlay_no_activate(
     }
 }
 
+#[cfg(target_os = "linux")]
+fn configure_linux_overlay_gtk(window: &tauri::WebviewWindow) {
+    use gtk::prelude::{GtkWindowExt, WidgetExt};
+    let w = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        if let Ok(gtk_win) = w.gtk_window() {
+            gtk_win.set_type_hint(gdk::WindowTypeHint::Notification);
+            gtk_win.set_accept_focus(false);
+            gtk_win.set_focus_on_map(false);
+            gtk_win.set_skip_taskbar_hint(true);
+            gtk_win.set_skip_pager_hint(true);
+            gtk_win.set_keep_above(true);
+            gtk_win.stick();
+            if let Some(gdk_win) = gtk_win.window() {
+                gdk_win.set_keep_above(true);
+                gdk_win.raise();
+            }
+        }
+    });
+}
+
 #[cfg(not(target_os = "windows"))]
 fn show_overlay_no_activate(
     window: &tauri::WebviewWindow,
@@ -296,14 +374,21 @@ fn show_overlay_no_activate(
     logical_h: f64,
     click_to_close: bool,
 ) {
-    set_overlay_ex_style(window, !click_to_close);
+    #[cfg(target_os = "linux")]
+    configure_linux_overlay_gtk(window);
     let _ = window.set_size(LogicalSize::new(logical_w, logical_h));
-    if let Some((x, y, _, _)) =
-        compute_overlay_rect(window, monitor_name, position, logical_w, logical_h)
-    {
+    let rect = compute_overlay_rect(window, monitor_name, position, logical_w, logical_h);
+    if let Some((x, y, _, _)) = rect {
         let _ = window.set_position(PhysicalPosition::new(x, y));
     }
     let _ = window.show();
+    let _ = window.set_always_on_top(true);
+    if let Some((x, y, _, _)) = rect {
+        let _ = window.set_position(PhysicalPosition::new(x, y));
+    }
+    #[cfg(target_os = "linux")]
+    configure_linux_overlay_gtk(window);
+    set_overlay_ex_style(window, !click_to_close);
 }
 
 #[cfg(target_os = "windows")]
@@ -351,6 +436,9 @@ fn reposition_overlay_no_activate(
     {
         let _ = window.set_position(PhysicalPosition::new(x, y));
     }
+    let _ = window.set_always_on_top(true);
+    #[cfg(target_os = "linux")]
+    configure_linux_overlay_gtk(window);
 }
 
 fn toggle_main_window(app: &AppHandle) {
@@ -405,8 +493,9 @@ fn advance_queue(app: &AppHandle) {
             return;
         };
         if let Some(next) = q.pending.pop_front() {
-            q.current = Some(next.clone());
-            Some((next.0, next.1, q.pending.len()))
+            let resolved_pos = resolve_random_position(&next.1);
+            q.current = Some((next.0.clone(), resolved_pos.clone()));
+            Some((next.0, resolved_pos, q.pending.len()))
         } else {
             q.current = None;
             None
@@ -517,23 +606,25 @@ fn trigger_overlay(
     let action = {
         let mut q = queue_state.0.lock().map_err(|_| "Queue lock failed")?;
         if q.current.is_none() {
-            q.current = Some((payload.clone(), position.clone()));
-            None
+            let resolved_pos = resolve_random_position(&position);
+            q.current = Some((payload.clone(), resolved_pos.clone()));
+            Some(Ok(resolved_pos))
         } else if 1 + q.pending.len() >= limit {
             return Ok(());
         } else {
             q.pending.push_back((payload.clone(), position.clone()));
-            Some(q.pending.len())
+            Some(Err(q.pending.len()))
         }
     };
 
     match action {
-        None => show_and_emit(&app, payload, position, 0),
-        Some(len) => {
+        Some(Ok(resolved_pos)) => show_and_emit(&app, payload, resolved_pos, 0),
+        Some(Err(len)) => {
             if let Some(overlay) = app.get_webview_window("overlay") {
                 let _ = overlay.emit("snipe:queue-updated", len);
             }
         }
+        None => {}
     }
 
     Ok(())
@@ -641,7 +732,13 @@ fn set_overlay_appearance(
             cur_payload.scale = s;
             cur_payload.opacity = o;
             if let Some(ref p) = position {
-                *cur_pos = p.clone();
+                if p == "random" {
+                    if !cur_pos.starts_with("random:") {
+                        *cur_pos = resolve_random_position(p);
+                    }
+                } else {
+                    *cur_pos = p.clone();
+                }
             }
             cur_pos_out = Some(cur_pos.clone());
         }
@@ -810,30 +907,44 @@ fn set_excluded_processes(
     Ok(())
 }
 
-#[tauri::command]
-fn get_app_version() -> String {
-    env!("CARGO_PKG_VERSION").to_string()
+#[cfg(target_os = "linux")]
+fn linux_autostart_file() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
+    Some(base.join("autostart").join("snipe.desktop"))
 }
 
-#[tauri::command]
-fn open_external_url(url: String) -> Result<(), String> {
-    let trimmed = url.trim();
-    if trimmed != "https://github.com/thedreamty/snipe"
-        && !trimmed.starts_with("https://github.com/thedreamty/snipe/")
-    {
-        return Err("URL not allowed".to_string());
+#[cfg(target_os = "linux")]
+fn linux_exec_path() -> Result<std::path::PathBuf, String> {
+    if let Some(appimage) = std::env::var_os("APPIMAGE") {
+        let p = std::path::PathBuf::from(appimage);
+        if p.is_file() {
+            return Ok(p);
+        }
     }
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::process::Command::new("cmd.exe")
-            .args(["/C", "start", "", trimmed])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| e.to_string())?;
+    std::env::current_exe().map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn write_linux_autostart(
+    path: &std::path::Path,
+    exe: &std::path::Path,
+    minimized: bool,
+) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    Ok(())
+    let exec_line = if minimized {
+        format!("\"{}\" --minimized", exe.to_string_lossy())
+    } else {
+        format!("\"{}\"", exe.to_string_lossy())
+    };
+    let content = format!(
+        "[Desktop Entry]\nType=Application\nName=SNIPE\nExec={}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+        exec_line
+    );
+    std::fs::write(path, content).map_err(|e| e.to_string())
 }
 
 #[cfg(target_os = "windows")]
@@ -846,17 +957,36 @@ fn sync_autostart_path() {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     if let Ok(key) = hkcu.open_subkey_with_flags(RUN_KEY_PATH, KEY_READ | KEY_WRITE) {
         if let Ok(existing) = key.get_value::<String, _>("SNIPE") {
+            let minimized = existing.contains("--minimized");
             if let Ok(exe) = std::env::current_exe() {
-                let quoted = format!("\"{}\"", exe.to_string_lossy());
-                if existing != quoted {
-                    let _ = key.set_value("SNIPE", &quoted);
+                let desired = if minimized {
+                    format!("\"{}\" --minimized", exe.to_string_lossy())
+                } else {
+                    format!("\"{}\"", exe.to_string_lossy())
+                };
+                if existing != desired {
+                    let _ = key.set_value("SNIPE", &desired);
                 }
             }
         }
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
+fn sync_autostart_path() {
+    if let Some(path) = linux_autostart_file() {
+        if path.is_file() {
+            let minimized = std::fs::read_to_string(&path)
+                .map(|c| c.contains("--minimized"))
+                .unwrap_or(false);
+            if let Ok(exe) = linux_exec_path() {
+                let _ = write_linux_autostart(&path, &exe, minimized);
+            }
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 fn sync_autostart_path() {}
 
 fn cleanup_stale_update_artifact() {
@@ -866,12 +996,37 @@ fn cleanup_stale_update_artifact() {
             .and_then(|e| e.to_str())
             .is_some_and(|e| e.eq_ignore_ascii_case("new"));
         if !is_new {
-            let stale = exe.with_extension("exe.new");
+            let stale_win = exe.with_extension("exe.new");
+            if stale_win.is_file() {
+                let _ = std::fs::remove_file(stale_win);
+            }
+            let stale_generic = exe.with_extension("new");
+            if stale_generic.is_file() {
+                let _ = std::fs::remove_file(stale_generic);
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(appimage) = std::env::var_os("APPIMAGE") {
+        let base = std::path::PathBuf::from(appimage);
+        for ext in ["new", "AppImage.new"] {
+            let stale = base.with_extension(ext);
             if stale.is_file() {
                 let _ = std::fs::remove_file(stale);
             }
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn configure_linux_webview_autoplay(window: &tauri::WebviewWindow) {
+    use webkit2gtk::{SettingsExt, WebViewExt};
+    let _ = window.with_webview(|wv| {
+        if let Some(settings) = wv.inner().settings() {
+            settings.set_media_playback_requires_user_gesture(false);
+            settings.set_enable_webaudio(true);
+        }
+    });
 }
 
 #[tauri::command]
@@ -887,14 +1042,48 @@ fn get_autostart() -> Result<bool, String> {
         }
         Ok(false)
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        Ok(linux_autostart_file().is_some_and(|p| p.is_file()))
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         Ok(false)
     }
 }
 
 #[tauri::command]
-fn set_autostart(enabled: bool) -> Result<(), String> {
+fn get_autostart_minimized() -> Result<bool, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(key) = hkcu.open_subkey(RUN_KEY_PATH) {
+            if let Ok(val) = key.get_value::<String, _>("SNIPE") {
+                return Ok(val.contains("--minimized"));
+            }
+        }
+        Ok(false)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(path) = linux_autostart_file() {
+            if let Ok(content) = std::fs::read_to_string(path) {
+                return Ok(content.contains("--minimized"));
+            }
+        }
+        Ok(false)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+fn set_autostart(enabled: bool, minimized: Option<bool>) -> Result<(), String> {
+    let start_min = minimized.unwrap_or(false);
     #[cfg(target_os = "windows")]
     {
         use winreg::enums::HKEY_CURRENT_USER;
@@ -905,21 +1094,39 @@ fn set_autostart(enabled: bool) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         if enabled {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let quoted = format!("\"{}\"", exe.to_string_lossy());
-            key.set_value("SNIPE", &quoted).map_err(|e| e.to_string())?;
+            let value = if start_min {
+                format!("\"{}\" --minimized", exe.to_string_lossy())
+            } else {
+                format!("\"{}\"", exe.to_string_lossy())
+            };
+            key.set_value("SNIPE", &value).map_err(|e| e.to_string())?;
         } else {
             let _ = key.delete_value("SNIPE");
         }
         Ok(())
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
     {
-        let _ = enabled;
+        let Some(path) = linux_autostart_file() else {
+            return Err("Could not resolve XDG autostart path".to_string());
+        };
+        if enabled {
+            let exe = linux_exec_path()?;
+            write_linux_autostart(&path, &exe, start_min)
+        } else {
+            if path.is_file() {
+                let _ = std::fs::remove_file(path);
+            }
+            Ok(())
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        let _ = (enabled, start_min);
         Ok(())
     }
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -980,9 +1187,20 @@ pub fn run() {
 
             if let Some(overlay) = app.get_webview_window("overlay") {
                 hide_overlay_completely(&overlay);
+                #[cfg(target_os = "linux")]
+                {
+                    configure_linux_overlay_gtk(&overlay);
+                    configure_linux_webview_autoplay(&overlay);
+                }
             }
 
             if let Some(main) = app.get_webview_window("main") {
+                #[cfg(target_os = "linux")]
+                configure_linux_webview_autoplay(&main);
+                let start_minimized = std::env::args().any(|a| a == "--minimized");
+                if !start_minimized {
+                    let _ = main.show();
+                }
                 let main_handle = main.clone();
                 let app_handle = app.handle().clone();
                 main.on_window_event(move |event| {
@@ -1084,13 +1302,18 @@ pub fn run() {
             set_click_to_close,
             update_shortcuts,
             get_autostart,
+            get_autostart_minimized,
             set_autostart,
-            get_app_version,
-            open_external_url,
+            crate::get_app_version,
+            crate::get_device_info,
+            crate::open_external_url,
+            crate::config_store::load_app_config,
+            crate::config_store::save_app_config,
+            crate::config_store::open_config_dir,
             list_active_processes,
             set_excluded_processes,
-            updater::check_update,
-            updater::install_update,
+            crate::updater::check_update,
+            crate::updater::install_update,
             local_host::get_local_host_status,
             local_host::start_local_host,
             local_host::stop_local_host,
@@ -1098,4 +1321,147 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running SNIPE desktop");
+}
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) use desktop_core::{DndState, LangState};
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeviceInfo {
+    name: String,
+    platform: &'static str,
+}
+
+#[tauri::command]
+fn get_device_info() -> DeviceInfo {
+    #[cfg(target_os = "windows")]
+    {
+        let name = std::env::var("COMPUTERNAME")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Windows PC".to_string());
+        DeviceInfo {
+            name,
+            platform: "windows",
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let name = std::fs::read_to_string("/etc/hostname")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                std::env::var("HOSTNAME")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_else(|| "Linux PC".to_string());
+        DeviceInfo {
+            name,
+            platform: "linux",
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        let name = std::process::Command::new("getprop")
+            .arg("ro.product.model")
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Android".to_string());
+        DeviceInfo {
+            name,
+            platform: "android",
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        DeviceInfo {
+            name: "Mac".to_string(),
+            platform: "macos",
+        }
+    }
+    #[cfg(target_os = "ios")]
+    {
+        DeviceInfo {
+            name: "iPhone".to_string(),
+            platform: "ios",
+        }
+    }
+    #[cfg(not(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios"
+    )))]
+    {
+        DeviceInfo {
+            name: "Device".to_string(),
+            platform: "web",
+        }
+    }
+}
+
+#[tauri::command]
+fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    let allowed = trimmed.starts_with("https://github.com/")
+        && trimmed.len() <= 512
+        && !trimmed.chars().any(|c| c.is_whitespace() || c.is_control());
+    if !allowed {
+        return Err("URL not allowed".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("cmd.exe")
+            .args(["/C", "start", "", trimmed])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn run() {
+    desktop_core::run();
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            get_app_version,
+            get_device_info,
+            open_external_url,
+            config_store::load_app_config,
+            config_store::save_app_config,
+            updater::check_update,
+            updater::install_update
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running SNIPE mobile");
 }

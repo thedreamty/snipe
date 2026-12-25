@@ -10,11 +10,14 @@ import {
   Clock,
   Crosshair,
   Dices,
+  Download,
   Film,
+  FolderOpen,
   FolderPlus,
   Globe,
   Image as ImageIcon,
   Layers,
+  LayoutGrid,
   Lock,
   LogOut,
   Maximize2,
@@ -34,6 +37,7 @@ import {
 } from 'lucide-react';
 import { SnipeLogo } from './components/SnipeLogo';
 import { GithubIcon, TitleBar } from './components/TitleBar';
+import { PlatformIcon } from './components/PlatformIcon';
 import { SplashIntro } from './components/SplashIntro';
 import { AuthView } from './components/AuthView';
 import { OverlayView } from './components/OverlayView';
@@ -59,16 +63,22 @@ import {
 import {
   activateProfile,
   apiFetch,
+  canAndroidDrawOverlays,
   checkDesktopUpdate,
   formatBytes,
   formatRelativeTime,
   getActiveProfileId,
   getDesktopVersion,
+  getDeviceInfo,
   getGithubRepo,
   getLocalHostStatus,
+  getOrCreateDeviceId,
   getServerUrl,
   getToken,
   getWsUrl,
+  hasAndroidOverlayBridge,
+  isDesktopApp,
+  isMobileApp,
   isSupportedMediaFile,
   isTauri,
   loadLocalHostConfig,
@@ -86,16 +96,22 @@ import {
   setDesktopOverlayMonitor,
   setDesktopTrayLang,
   setToken,
+  skipAndroidOverlay,
   skipDesktopOverlay,
+  startAndroidOverlayService,
   startLocalHost,
+  stopAndroidOverlayService,
   syncDesktopDnd,
   triggerDesktopOverlay,
+  updateAndroidOverlayConfig,
   updateDesktopShortcuts,
   upsertProfile,
 } from './lib/platform';
 import type {
   Collection,
+  ConnectedDevice,
   Delivery,
+  DeviceInfo,
   LangSetting,
   Meme,
   OverlaySettings,
@@ -345,7 +361,7 @@ function MemeCard({
     <article className="bg-[#0A0A0A] border border-[#222222] hover:border-[#404040] rounded-xl overflow-hidden flex flex-col transition-colors duration-75">
       <MemePreview meme={meme} onPreview={onPreview} />
 
-      <div className="p-4 flex flex-col gap-3.5 flex-1">
+      <div className="p-3 sm:p-4 flex flex-col gap-3 sm:gap-3.5 flex-1">
         <div className="min-w-0">
           <button
             type="button"
@@ -403,7 +419,7 @@ function MemeCard({
                 <span>{t.sent}</span>
               </>
             ) : targetIsDnd ? (
-              <span className="truncate">{targetLabel} (DND)</span>
+              <span className="truncate">{targetLabel} ({t.dndShort})</span>
             ) : (
               <span className="truncate">
                 {t.snipeTo} {targetLabel}
@@ -482,6 +498,9 @@ function MemeCard({
 }
 
 function MainApp() {
+  const desktop = isDesktopApp();
+  const nativeApp = isTauri();
+  const mobileApp = isMobileApp();
   const [langSetting, setLangSetting] = useState<LangSetting>(() => getLangSetting());
   const resolvedLang = useMemo(() => resolveLang(langSetting), [langSetting]);
   const t = useMemo(() => getDict(resolvedLang), [resolvedLang]);
@@ -519,6 +538,22 @@ function MainApp() {
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [onlineIds, setOnlineIds] = useState<Set<string>>(new Set());
   const [dndIds, setDndIds] = useState<Set<string>>(new Set());
+  const [myDevices, setMyDevices] = useState<ConnectedDevice[]>([]);
+  const myDevicesRef = useRef<ConnectedDevice[]>([]);
+  myDevicesRef.current = myDevices;
+  const [deviceInfo, setDeviceInfo] = useState<DeviceInfo>({
+    name: isMobileApp() ? 'Android' : 'Browser',
+    platform: isMobileApp() ? 'android' : 'web',
+  });
+  const deviceIdRef = useRef<string>('');
+  if (!deviceIdRef.current) {
+    deviceIdRef.current = getOrCreateDeviceId();
+  }
+  const androidServiceStartedRef = useRef(false);
+  const [androidOverlayPerm, setAndroidOverlayPerm] = useState<boolean>(() =>
+    mobileApp && hasAndroidOverlayBridge() ? canAndroidDrawOverlays() : true
+  );
+  const [androidBannerDismissed, setAndroidBannerDismissed] = useState(false);
   const [blockedIds, setBlockedIds] = useState<Set<string>>(new Set());
   const [wsConnected, setWsConnected] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -547,7 +582,13 @@ function MainApp() {
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab | undefined>(undefined);
   const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
-  const [appVersion, setAppVersion] = useState('1.2.0');
+  const [appVersion, setAppVersion] = useState('1.3.0');
+
+  useEffect(() => {
+    getDeviceInfo()
+      .then(setDeviceInfo)
+      .catch(() => {});
+  }, []);
   const [isDragging, setIsDragging] = useState(false);
   const dragCounterRef = useRef(0);
   const [dndMenuOpen, setDndMenuOpen] = useState(false);
@@ -684,7 +725,7 @@ function MainApp() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      if (isTauri()) {
+      if (isDesktopApp()) {
         const lhCfg = loadLocalHostConfig();
         if (lhCfg.autoStart) {
           try {
@@ -796,7 +837,7 @@ function MainApp() {
 
   // Sync DND, close-to-tray, hotkeys, click-to-close, monitor, and reset any stale overlay queue on reload
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isDesktopApp()) return;
     let unlisten: (() => void) | null = null;
     let unlistenTimed: (() => void) | null = null;
     resetDesktopOverlay().catch(() => {});
@@ -920,7 +961,7 @@ function MainApp() {
   }, [settings.dnd, settings.dndUntil, showToast]);
 
   useEffect(() => {
-    if (isTauri()) {
+    if (isDesktopApp()) {
       setDesktopTrayLang(resolvedLang).catch(() => {});
     }
   }, [resolvedLang]);
@@ -930,7 +971,7 @@ function MainApp() {
     if (!authReady) return;
     let cancelled = false;
     (async () => {
-      const ver = isTauri() ? await getDesktopVersion().catch(() => '1.2.0') : '1.2.0';
+      const ver = isTauri() ? await getDesktopVersion().catch(() => '1.3.0') : '1.3.0';
       if (cancelled) return;
       setAppVersion(ver);
       const lastSeen = getLastSeenVersion();
@@ -979,10 +1020,119 @@ function MainApp() {
     }
   }, [user, tab, refreshStats]);
 
+  // Sync Android native Foreground Overlay Service when logged in and permission granted
+  const thisDeviceMuted = useMemo(() => {
+    const mine = myDevices.find((d) => d.device_id === deviceIdRef.current);
+    return mine ? Boolean(mine.muted) : Boolean(settings.deviceMuted);
+  }, [myDevices, settings.deviceMuted]);
+
+  const popoverDevices = useMemo<ConnectedDevice[]>(() => {
+    const receivers = myDevices.filter((d) => d.can_receive);
+    const hasCurrent = receivers.some((d) => d.device_id === deviceIdRef.current);
+    const list = hasCurrent
+      ? receivers
+      : [
+          {
+            device_id: deviceIdRef.current,
+            name: deviceInfo.name,
+            platform: deviceInfo.platform,
+            can_receive: true,
+            muted: Boolean(settings.deviceMuted),
+          },
+          ...receivers,
+        ];
+    return [...list].sort((a, b) => {
+      const aThis = a.device_id === deviceIdRef.current ? 0 : 1;
+      const bThis = b.device_id === deviceIdRef.current ? 0 : 1;
+      if (aThis !== bThis) return aThis - bThis;
+      return a.name.localeCompare(b.name);
+    });
+  }, [myDevices, deviceInfo.name, deviceInfo.platform, settings.deviceMuted]);
+
+  useEffect(() => {
+    if (!mobileApp || !hasAndroidOverlayBridge()) return;
+    const syncPerm = () => setAndroidOverlayPerm(canAndroidDrawOverlays());
+    syncPerm();
+    window.addEventListener('focus', syncPerm);
+    document.addEventListener('visibilitychange', syncPerm);
+    return () => {
+      window.removeEventListener('focus', syncPerm);
+      document.removeEventListener('visibilitychange', syncPerm);
+    };
+  }, [mobileApp, settingsOpen]);
+
+  useEffect(() => {
+    if (!mobileApp || !hasAndroidOverlayBridge()) return;
+    const bgEnabled = settings.backgroundService !== false;
+    if (!user || !bgEnabled) {
+      if (androidServiceStartedRef.current) {
+        stopAndroidOverlayService();
+        androidServiceStartedRef.current = false;
+      }
+      return;
+    }
+    const token = getToken();
+    const serverUrl = getServerUrl();
+    if (!token || !serverUrl) return;
+    const syncService = () => {
+      const allowed = canAndroidDrawOverlays();
+      setAndroidOverlayPerm(allowed);
+      if (!allowed) return;
+      const cfg = {
+        serverUrl,
+        token,
+        userId: user.id,
+        deviceId: deviceIdRef.current,
+        deviceName: deviceInfo.name,
+        position: settings.position,
+        scale: settings.scale,
+        opacity: settings.opacity,
+        volume: settings.volume,
+        imageDurationMs: settings.imageDurationMs,
+        cooldownSec: settings.cooldownSec,
+        maxQueue: settings.maxQueue,
+        clickToClose: settings.clickToClose,
+        muted: thisDeviceMuted,
+      };
+      if (!androidServiceStartedRef.current) {
+        startAndroidOverlayService(cfg);
+        androidServiceStartedRef.current = true;
+      } else {
+        updateAndroidOverlayConfig(cfg);
+      }
+    };
+    syncService();
+    window.addEventListener('focus', syncService);
+    document.addEventListener('visibilitychange', syncService);
+    return () => {
+      window.removeEventListener('focus', syncService);
+      document.removeEventListener('visibilitychange', syncService);
+    };
+  }, [
+    mobileApp,
+    user,
+    deviceInfo.name,
+    settings.backgroundService,
+    settings.position,
+    settings.scale,
+    settings.opacity,
+    settings.volume,
+    settings.imageDurationMs,
+    settings.cooldownSec,
+    settings.maxQueue,
+    settings.clickToClose,
+    thisDeviceMuted,
+  ]);
+
   // Fetch data & maintain WebSocket once logged in
   useEffect(() => {
     if (!user) return;
     refreshData();
+    apiFetch<{ devices: ConnectedDevice[] }>('/api/users/me/devices')
+      .then((res) => {
+        if (Array.isArray(res.devices)) setMyDevices(res.devices);
+      })
+      .catch(() => {});
 
     let closed = false;
     let ws: WebSocket | null = null;
@@ -996,12 +1146,39 @@ function MainApp() {
         ws.close();
       }
 
-      ws = new WebSocket(getWsUrl(token));
+      // On native Android with the overlay service bridge, let the Foreground Service
+      // hold the `client=mobile` receiver socket so memes still play when the UI closes.
+      const useWebSocketForUi = mobileApp && hasAndroidOverlayBridge() && canAndroidDrawOverlays();
+      ws = new WebSocket(
+        getWsUrl(token, {
+          deviceId: deviceIdRef.current,
+          deviceName: deviceInfo.name,
+          platform: deviceInfo.platform,
+          forceClient: useWebSocketForUi ? 'web' : undefined,
+        })
+      );
       ws.onopen = () => setWsConnected(true);
       ws.onmessage = (ev) => {
         try {
           const msg = JSON.parse(ev.data) as WsEvent;
-          if (msg.event === 'presence') {
+          if (msg.event === 'devices_updated') {
+            if (Array.isArray(msg.devices)) {
+              setMyDevices(msg.devices);
+              const mine = msg.devices.find((d) => d.device_id === deviceIdRef.current);
+              if (mine) {
+                if (Boolean(settingsRef.current.deviceMuted) !== Boolean(mine.muted)) {
+                  setSettings((prev) => {
+                    const next = { ...prev, deviceMuted: Boolean(mine.muted) };
+                    saveOverlaySettings(next);
+                    return next;
+                  });
+                }
+                if (isDesktopApp()) {
+                  syncDesktopDnd(Boolean(settingsRef.current.dnd || mine.muted)).catch(() => {});
+                }
+              }
+            }
+          } else if (msg.event === 'presence') {
             setOnlineIds(new Set(msg.online_user_ids));
             if (Array.isArray(msg.dnd_user_ids)) {
               setDndIds(new Set(msg.dnd_user_ids));
@@ -1021,7 +1198,13 @@ function MainApp() {
             const cur = settingsRef.current;
             const now = Date.now();
             const isSelfTest = d.sender_id === user.id && d.target_user_id === user.id;
-            const shouldPlay = (d.sender_id !== user.id || isSelfTest) && !cur.dnd;
+            const localMuted =
+              cur.dnd ||
+              Boolean(
+                myDevicesRef.current.find((dev) => dev.device_id === deviceIdRef.current)?.muted ??
+                  cur.deviceMuted
+              );
+            const shouldPlay = (d.sender_id !== user.id || isSelfTest) && !localMuted;
             const cooldownOk =
               isSelfTest ||
               cur.cooldownSec === 0 ||
@@ -1029,7 +1212,7 @@ function MainApp() {
 
             if (shouldPlay && cooldownOk) {
               lastPlayedRef.current = now;
-              if (isTauri()) {
+              if (isDesktopApp()) {
                 triggerDesktopOverlay(
                   {
                     mediaUrl: resolveMediaUrl(d.media_url),
@@ -1078,11 +1261,23 @@ function MainApp() {
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [user, sessionSeq, refreshData, refreshMemes, refreshRooms, refreshCollections, refreshUsersAndMe, showToast]);
+  }, [
+    user,
+    sessionSeq,
+    mobileApp,
+    deviceInfo.name,
+    deviceInfo.platform,
+    refreshData,
+    refreshMemes,
+    refreshRooms,
+    refreshCollections,
+    refreshUsersAndMe,
+    showToast,
+  ]);
 
   // Intercept Ctrl+R / F5 on desktop to do a safe in-app refresh without breaking WebView2/overlay
   useEffect(() => {
-    if (!user || !isTauri()) return;
+    if (!user || !isDesktopApp()) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey && e.key.toLowerCase() === 'r') || e.key === 'F5') {
         e.preventDefault();
@@ -1616,6 +1811,10 @@ function MainApp() {
   }
 
   async function handleLogout() {
+    if (mobileApp && hasAndroidOverlayBridge()) {
+      stopAndroidOverlayService();
+      androidServiceStartedRef.current = false;
+    }
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch {
@@ -1639,6 +1838,10 @@ function MainApp() {
   }
 
   async function handleLogoutAll() {
+    if (mobileApp && hasAndroidOverlayBridge()) {
+      stopAndroidOverlayService();
+      androidServiceStartedRef.current = false;
+    }
     try {
       await apiFetch('/api/auth/logout-all', { method: 'POST' });
     } catch {
@@ -1656,6 +1859,40 @@ function MainApp() {
     setUser(null);
     clearServerState();
     showToast(tRef.current.allSessionsRevoked);
+  }
+
+  async function handleToggleDeviceMute(dev: ConnectedDevice) {
+    const nextMuted = !dev.muted;
+    const isThis = dev.device_id === deviceIdRef.current;
+    if (isThis) {
+      setSettings((prev) => {
+        const next = { ...prev, deviceMuted: nextMuted };
+        saveOverlaySettings(next);
+        return next;
+      });
+      if (isDesktopApp()) {
+        syncDesktopDnd(Boolean(settings.dnd || nextMuted)).catch(() => {});
+      }
+    }
+    setMyDevices((prev) =>
+      prev.some((d) => d.device_id === dev.device_id)
+        ? prev.map((d) => (d.device_id === dev.device_id ? { ...d, muted: nextMuted } : d))
+        : prev
+    );
+    try {
+      const res = await apiFetch<{ devices: ConnectedDevice[] }>('/api/users/me/devices/mute', {
+        method: 'POST',
+        body: JSON.stringify({ device_id: dev.device_id, muted: nextMuted }),
+      });
+      if (Array.isArray(res.devices)) setMyDevices(res.devices);
+      showToast(`${nextMuted ? t.deviceMutedToast : t.deviceUnmutedToast} ${dev.name}`);
+    } catch {
+      if (isThis) {
+        showToast(`${nextMuted ? t.deviceMutedToast : t.deviceUnmutedToast} ${dev.name}`);
+      } else {
+        showToast('Failed to update device', 'error');
+      }
+    }
   }
 
   function applyDnd(enabled: boolean, durationMin?: number | null) {
@@ -1696,7 +1933,7 @@ function MainApp() {
   }
 
   function handleReplay(d: Delivery) {
-    if (isTauri()) {
+    if (isDesktopApp()) {
       triggerDesktopOverlay(
         {
           mediaUrl: resolveMediaUrl(d.media_url),
@@ -1712,7 +1949,12 @@ function MainApp() {
         settings.position
       ).catch(() => {});
     } else {
-      window.open(resolveMediaUrl(d.media_url), '_blank', 'noopener,noreferrer');
+      const found = memes.find((m) => m.id === d.meme_id);
+      if (found) {
+        setPreviewMemeId(found.id);
+      } else {
+        window.open(resolveMediaUrl(d.media_url), '_blank', 'noopener,noreferrer');
+      }
     }
   }
 
@@ -1754,9 +1996,11 @@ function MainApp() {
     );
   }
 
-  const desktop = isTauri();
   const onlineFriendsCount = otherUsers.filter((u) => onlineIds.has(u.id)).length;
   const activeProfile = profiles.find((p) => p.id === activeProfileId) ?? null;
+  const isVaultTab = tab !== 'collections' && tab !== 'feed' && tab !== 'stats';
+  const mobileSectionTitle =
+    tab === 'collections' ? t.tabCollections : tab === 'feed' ? t.tabFeed : t.tabStats;
 
   return (
     <div
@@ -1805,11 +2049,11 @@ function MainApp() {
         className={
           desktop
             ? 'bg-black border-b border-[#1E1E1E] h-16 shrink-0'
-            : 'sticky top-0 z-30 bg-black/95 border-b border-[#1E1E1E] h-16'
+            : `sticky top-0 z-30 bg-black/95 border-b border-[#1E1E1E] min-h-14 sm:min-h-16 ${mobileApp ? 'safe-top' : ''}`
         }
       >
-        <div className="w-full max-w-[1280px] mx-auto px-5 sm:px-8 h-full flex items-center justify-between gap-4">
-          {!desktop ? (
+        <div className="w-full max-w-[1280px] mx-auto px-3 sm:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
+          {!nativeApp ? (
             <div className="flex items-center gap-3 min-w-0">
               <SnipeLogo size={22} className="text-white shrink-0" />
               <span className="text-[16px] font-semibold tracking-[0.16em] text-white leading-none">
@@ -1823,11 +2067,11 @@ function MainApp() {
               </div>
             </div>
           ) : (
-            <div className="relative" ref={profileMenuRef}>
+            <div className="relative min-w-0" ref={profileMenuRef}>
               <button
                 type="button"
                 onClick={() => setProfileMenuOpen((v) => !v)}
-                className="inline-flex items-center gap-2.5 h-10 px-3.5 rounded-lg bg-[#0A0A0A] border border-[#222222] hover:border-[#444444] min-w-0 max-w-[280px] transition-colors duration-75"
+                className="inline-flex items-center gap-2 sm:gap-2.5 h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-lg bg-[#0A0A0A] border border-[#222222] hover:border-[#444444] min-w-0 max-w-[210px] sm:max-w-[280px] transition-colors duration-75"
               >
                 <span
                   className={`w-2 h-2 rounded-full shrink-0 ${wsConnected ? 'bg-white' : 'bg-[#444444]'}`}
@@ -1856,7 +2100,7 @@ function MainApp() {
               </button>
 
               {profileMenuOpen && (
-                <div className="absolute left-0 top-12 z-50 w-72 bg-[#0A0A0A] border border-[#2A2A2A] rounded-xl p-2 shadow-2xl space-y-1">
+                <div className="absolute left-0 top-11 sm:top-12 z-50 w-[min(288px,calc(100vw-24px))] bg-[#0A0A0A] border border-[#2A2A2A] rounded-xl p-2 shadow-2xl space-y-1">
                   <div className="px-2.5 py-1.5 text-[10px] font-mono-ui uppercase tracking-wider text-[#666666]">
                     {t.profiles}
                   </div>
@@ -1908,7 +2152,7 @@ function MainApp() {
                       );
                     })}
                   </div>
-                  <div className="pt-1 border-t border-[#1E1E1E]">
+                  <div className="pt-1 border-t border-[#1E1E1E] space-y-0.5">
                     <button
                       type="button"
                       onClick={handleStartAddProfile}
@@ -1917,45 +2161,85 @@ function MainApp() {
                       <Plus className="w-3.5 h-3.5" strokeWidth={2.2} />
                       <span>{t.addProfile}</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="sm:hidden w-full h-9 px-2.5 rounded-lg hover:bg-[#1E0F0F] text-[#FF7A7A] text-[12px] font-medium flex items-center gap-2 transition-colors duration-75"
+                    >
+                      <LogOut className="w-3.5 h-3.5" strokeWidth={2.2} />
+                      <span>{t.signOut}</span>
+                    </button>
                   </div>
                 </div>
               )}
             </div>
           )}
 
-          <div className="flex items-center gap-2">
-          {/* Desktop-only SKIP & Do Not Disturb buttons */}
-          {desktop && (
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {mobileApp && availableUpdate?.updateAvailable && (
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsInitialTab('updates');
+                setSettingsOpen(true);
+              }}
+              title={t.updateBadgeTitle}
+              className="h-9 px-2.5 rounded-lg bg-white text-black text-[11px] font-mono-ui font-semibold inline-flex items-center gap-1.5 shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" strokeWidth={2.3} />
+              <span>v{availableUpdate.latestVersion}</span>
+            </button>
+          )}
+          {/* Desktop & Android SKIP & Mute buttons */}
+          {nativeApp && (
             <>
               <button
                 type="button"
-                onClick={() => skipDesktopOverlay().catch(() => {})}
+                onClick={() => {
+                  if (mobileApp && hasAndroidOverlayBridge()) {
+                    skipAndroidOverlay();
+                  } else {
+                    skipDesktopOverlay().catch(() => {});
+                  }
+                }}
                 title={`${t.hkSkip} (${settings.hotkeys.skip})`}
-                className="h-10 px-3 rounded-lg border border-[#262626] hover:border-[#4A4A4A] text-[#AAAAAA] hover:text-white inline-flex items-center gap-1.5 text-[12px] font-mono-ui transition-all duration-75"
+                className="hidden sm:inline-flex h-10 px-3 rounded-lg border border-[#262626] hover:border-[#4A4A4A] text-[#AAAAAA] hover:text-white items-center gap-1.5 text-[12px] font-mono-ui transition-all duration-75"
               >
                 <SkipForward className="w-4 h-4" strokeWidth={2.2} />
                 <span className="hidden md:inline">{t.skip}</span>
               </button>
 
               <div className="relative" ref={dndMenuRef}>
-                <div className="inline-flex items-stretch">
+                <button
+                  type="button"
+                  onClick={() => setDndMenuOpen((o) => !o)}
+                  aria-label={t.doNotDisturb}
+                  title={t.doNotDisturb}
+                  className={`sm:hidden h-9 w-9 rounded-lg border inline-flex items-center justify-center transition-all duration-75 ${
+                    settings.dnd || thisDeviceMuted
+                      ? 'bg-white text-black border-white'
+                      : 'border-[#262626] text-[#AAAAAA] hover:text-white hover:border-[#4A4A4A]'
+                  }`}
+                >
+                  {settings.dnd || thisDeviceMuted ? (
+                    <BellOff className="w-4 h-4" strokeWidth={2.1} />
+                  ) : (
+                    <Bell className="w-4 h-4" strokeWidth={2.2} />
+                  )}
+                </button>
+
+                <div className="hidden sm:inline-flex items-stretch">
                   <button
                     type="button"
-                    onClick={() => {
-                      if (settings.dnd) {
-                        applyDnd(false);
-                      } else {
-                        setDndMenuOpen((o) => !o);
-                      }
-                    }}
-                    title={`${t.hkToggleDnd} (${settings.hotkeys.toggleDnd})`}
+                    onClick={() => setDndMenuOpen((o) => !o)}
+                    title={desktop ? `${t.hkToggleDnd} (${settings.hotkeys.toggleDnd})` : t.doNotDisturb}
                     className={`h-10 px-3.5 rounded-l-lg border text-[12px] font-mono-ui inline-flex items-center gap-2 transition-all duration-75 ${
-                      settings.dnd
+                      settings.dnd || thisDeviceMuted
                         ? 'bg-white text-black border-white font-semibold'
                         : 'border-[#262626] text-[#AAAAAA] hover:text-white hover:border-[#4A4A4A]'
                     }`}
                   >
-                    {settings.dnd ? (
+                    {settings.dnd || thisDeviceMuted ? (
                       <BellOff className="w-4 h-4" strokeWidth={2} />
                     ) : (
                       <Bell className="w-4 h-4" strokeWidth={2.2} />
@@ -1963,9 +2247,11 @@ function MainApp() {
                     <span className="hidden sm:inline">
                       {settings.dnd
                         ? formatDndRemaining()
-                          ? `DND · ${formatDndRemaining()}`
+                          ? `${t.dndShort} · ${formatDndRemaining()}`
                           : t.dndOn
-                        : t.doNotDisturb}
+                        : thisDeviceMuted
+                          ? t.dndShort
+                          : t.doNotDisturb}
                     </span>
                   </button>
                   <button
@@ -1973,7 +2259,7 @@ function MainApp() {
                     onClick={() => setDndMenuOpen((o) => !o)}
                     aria-label={t.dndForTitle}
                     className={`h-10 px-2 rounded-r-lg border border-l-0 inline-flex items-center justify-center transition-all duration-75 ${
-                      settings.dnd
+                      settings.dnd || thisDeviceMuted
                         ? 'bg-white text-black border-white hover:bg-[#E5E5E5]'
                         : 'border-[#262626] text-[#888888] hover:text-white hover:border-[#4A4A4A]'
                     }`}
@@ -1988,10 +2274,87 @@ function MainApp() {
                 </div>
 
                 {dndMenuOpen && (
-                  <div className="absolute right-0 top-12 z-40 w-48 bg-[#0A0A0A] border border-[#2A2A2A] rounded-xl p-1.5 shadow-2xl space-y-0.5">
+                  <div className="absolute right-0 top-11 sm:top-12 z-40 w-[min(272px,calc(100vw-24px))] bg-[#0A0A0A] border border-[#2A2A2A] rounded-xl p-1.5 shadow-2xl space-y-0.5">
+                    {mobileApp && hasAndroidOverlayBridge() && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            skipAndroidOverlay();
+                            setDndMenuOpen(false);
+                          }}
+                          className="sm:hidden w-full h-9 px-2.5 rounded-lg text-left text-[12px] font-medium text-[#DDDDDD] hover:text-white hover:bg-[#161616] flex items-center gap-2 transition-colors duration-75"
+                        >
+                          <SkipForward className="w-3.5 h-3.5 text-[#AAAAAA]" strokeWidth={2.2} />
+                          <span>{t.hkSkip}</span>
+                        </button>
+                        <div className="sm:hidden my-1 border-t border-[#1E1E1E]" />
+                      </>
+                    )}
                     <div className="px-2.5 py-1.5 text-[10px] font-mono-ui uppercase tracking-wider text-[#666666]">
-                      {t.dndForTitle}
+                      {t.muteMyDevices}
                     </div>
+                    <div className="space-y-0.5 max-h-48 overflow-y-auto">
+                      {popoverDevices.map((dev) => {
+                        const isThis = dev.device_id === deviceIdRef.current;
+                        const mutedNow = Boolean(settings.dnd || dev.muted);
+                        return (
+                          <button
+                            key={dev.device_id}
+                            type="button"
+                            onClick={() => void handleToggleDeviceMute(dev)}
+                            className="w-full h-9 px-2.5 rounded-lg text-left text-[12px] hover:bg-[#161616] flex items-center justify-between gap-2 transition-colors duration-75"
+                          >
+                            <span className="inline-flex items-center gap-2 min-w-0">
+                              <PlatformIcon
+                                platform={dev.platform}
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  mutedNow ? 'text-[#555555]' : 'text-[#DDDDDD]'
+                                }`}
+                              />
+                              <span
+                                className={`truncate ${
+                                  mutedNow ? 'text-[#666666] line-through' : 'text-[#E5E5E5]'
+                                }`}
+                              >
+                                {dev.name}
+                              </span>
+                              {isThis && (
+                                <span className="text-[9px] font-mono-ui uppercase px-1 py-0.5 rounded bg-[#1A1A1A] border border-[#2E2E2E] text-[#999999] shrink-0">
+                                  {t.thisDeviceTag}
+                                </span>
+                              )}
+                            </span>
+                            {mutedNow ? (
+                              <BellOff
+                                className="w-3.5 h-3.5 text-[#777777] shrink-0"
+                                strokeWidth={2.2}
+                              />
+                            ) : (
+                              <Bell
+                                className="w-3.5 h-3.5 text-white shrink-0"
+                                strokeWidth={2.2}
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="my-1.5 border-t border-[#1E1E1E]" />
+                    <div className="px-2.5 py-1 text-[10px] font-mono-ui uppercase tracking-wider text-[#666666]">
+                      {t.muteAllDevices}
+                    </div>
+                    {settings.dnd && (
+                      <button
+                        type="button"
+                        onClick={() => applyDnd(false)}
+                        className="w-full h-9 px-2.5 rounded-lg text-left text-[12px] font-medium text-white bg-[#161616] hover:bg-[#222222] flex items-center gap-2 transition-colors duration-75"
+                      >
+                        <Bell className="w-3.5 h-3.5 text-white" strokeWidth={2.2} />
+                        <span>{t.resumeAllDevices}</span>
+                      </button>
+                    )}
                     {(
                       [
                         [15, t.dnd15m],
@@ -2022,7 +2385,7 @@ function MainApp() {
               setUploadFile(null);
               setUploadOpen(true);
             }}
-            className="h-10 px-4 bg-white hover:bg-[#E5E5E5] active:scale-[0.98] text-black text-[13px] font-semibold rounded-lg inline-flex items-center gap-2 transition-all duration-75"
+            className="hidden sm:inline-flex h-10 px-4 bg-white hover:bg-[#E5E5E5] active:scale-[0.98] text-black text-[13px] font-semibold rounded-lg items-center gap-2 transition-all duration-75"
           >
             <Plus className="w-4 h-4" strokeWidth={2.25} />
             <span>{t.upload}</span>
@@ -2034,7 +2397,7 @@ function MainApp() {
               setSettingsInitialTab(undefined);
               setSettingsOpen(true);
             }}
-            className="h-10 w-10 rounded-lg border border-[#262626] hover:border-[#4A4A4A] text-[#AAAAAA] hover:text-white flex items-center justify-center transition-all duration-75"
+            className="h-9 w-9 sm:h-10 sm:w-10 rounded-lg border border-[#262626] hover:border-[#4A4A4A] text-[#AAAAAA] hover:text-white flex items-center justify-center shrink-0 transition-all duration-75"
             aria-label={t.settings}
           >
             <Settings className="w-4 h-4" strokeWidth={2.2} />
@@ -2044,7 +2407,7 @@ function MainApp() {
             <button
               type="button"
               onClick={() => openGithubRepo().catch(() => {})}
-              className="h-10 w-10 rounded-lg border border-[#262626] hover:border-[#4A4A4A] text-[#AAAAAA] hover:text-white flex items-center justify-center transition-all duration-75"
+              className="hidden sm:flex h-10 w-10 rounded-lg border border-[#262626] hover:border-[#4A4A4A] text-[#AAAAAA] hover:text-white items-center justify-center transition-all duration-75"
               aria-label="GitHub"
               title="GitHub — thedreamty/snipe"
             >
@@ -2055,7 +2418,7 @@ function MainApp() {
           <button
             type="button"
             onClick={handleLogout}
-            className="h-10 w-10 rounded-lg border border-[#262626] hover:border-[#4A4A4A] text-[#AAAAAA] hover:text-white flex items-center justify-center transition-all duration-75"
+            className="hidden sm:flex h-10 w-10 rounded-lg border border-[#262626] hover:border-[#4A4A4A] text-[#AAAAAA] hover:text-white items-center justify-center transition-all duration-75"
             aria-label={t.signOut}
             title={`${t.signOut} (${user.display_name})`}
           >
@@ -2066,25 +2429,57 @@ function MainApp() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 w-full max-w-[1280px] mx-auto px-5 sm:px-8 py-6 space-y-6">
+      <main className="flex-1 w-full max-w-[1280px] mx-auto px-3 sm:px-8 pt-3.5 pb-24 sm:py-6 space-y-3.5 sm:space-y-6">
+        {mobileApp &&
+          hasAndroidOverlayBridge() &&
+          settings.backgroundService !== false &&
+          !androidOverlayPerm &&
+          !androidBannerDismissed && (
+            <div className="bg-[#0D0D0D] border border-[#333333] rounded-xl p-3 flex items-center justify-between gap-2.5">
+              <div className="text-[12px] text-[#E5E5E5] leading-snug min-w-0">
+                {t.androidSetupBanner}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsInitialTab('overlay');
+                    setSettingsOpen(true);
+                  }}
+                  className="h-8 px-3 rounded-lg bg-white active:scale-95 text-black text-[12px] font-semibold"
+                >
+                  {t.androidSetupBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAndroidBannerDismissed(true)}
+                  aria-label={t.close}
+                  className="h-8 w-8 rounded-lg border border-[#2A2A2A] text-[#777777] flex items-center justify-center"
+                >
+                  <X className="w-3.5 h-3.5" strokeWidth={2.2} />
+                </button>
+              </div>
+            </div>
+          )}
+
         {/* Target & Fire Control Panel */}
-        <section className="bg-[#080808] border border-[#222222] rounded-xl p-4 sm:p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <Crosshair className="w-4 h-4 text-white" strokeWidth={2.2} />
-              <span className="text-[12px] font-mono-ui uppercase tracking-wider text-[#999999]">
+        <section className="bg-[#080808] border border-[#222222] rounded-xl p-3 sm:p-5 space-y-2.5 sm:space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+              <Crosshair className="w-4 h-4 text-white shrink-0" strokeWidth={2.2} />
+              <span className="text-[11px] sm:text-[12px] font-mono-ui uppercase tracking-wider text-[#999999] shrink-0">
                 {t.target}
               </span>
-              <span className="px-2.5 py-0.5 rounded-md bg-[#141414] border border-[#2E2E2E] text-[12px] font-mono-ui text-white">
+              <span className="px-2 sm:px-2.5 py-0.5 rounded-md bg-[#141414] border border-[#2E2E2E] text-[11px] sm:text-[12px] font-mono-ui text-white truncate">
                 {targetLabel}
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setRoomModalOpen(true)}
-                className="h-8 px-3 rounded-lg border border-[#2A2A2A] hover:border-[#555555] text-[12px] font-medium text-[#CCCCCC] hover:text-white inline-flex items-center gap-1.5 transition-all duration-75"
+                className="h-7 sm:h-8 px-2.5 sm:px-3 rounded-lg border border-[#2A2A2A] hover:border-[#555555] text-[11px] sm:text-[12px] font-medium text-[#CCCCCC] hover:text-white inline-flex items-center gap-1.5 transition-all duration-75"
               >
                 <Plus className="w-3.5 h-3.5" strokeWidth={2} />
                 <span>{t.newSquad}</span>
@@ -2092,54 +2487,88 @@ function MainApp() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {pendingRoomInvites.length > 0 && (
-              <div className="w-full mb-2 space-y-2">
-                {pendingRoomInvites.map((inv) => (
-                  <div
-                    key={inv.id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-lg bg-[#0D0D0D] border border-[#333333]"
-                  >
-                    <div className="text-[13px] text-white min-w-0">
-                      <span className="font-mono-ui uppercase text-[11px] text-[#888888] mr-2">
-                        {t.squadInvites}
-                      </span>
-                      <span className="font-semibold">{inv.room_name}</span>
-                      <span className="text-[#777777] ml-2">
-                        ({t.invitedBy}: {inv.inviter_name})
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleAcceptRoomInvite(inv)}
-                        className="h-8 px-3 rounded-md bg-white hover:bg-[#E5E5E5] text-black text-[12px] font-semibold"
-                      >
-                        {t.accept}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeclineRoomInvite(inv)}
-                        className="h-8 px-3 rounded-md border border-[#333333] hover:border-[#555555] text-[#CCCCCC] hover:text-white text-[12px]"
-                      >
-                        {t.decline}
-                      </button>
-                    </div>
+          {pendingRoomInvites.length > 0 && (
+            <div className="w-full space-y-2">
+              {pendingRoomInvites.map((inv) => (
+                <div
+                  key={inv.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-3.5 sm:px-4 py-2.5 rounded-lg bg-[#0D0D0D] border border-[#333333]"
+                >
+                  <div className="text-[13px] text-white min-w-0">
+                    <span className="font-mono-ui uppercase text-[11px] text-[#888888] mr-2">
+                      {t.squadInvites}
+                    </span>
+                    <span className="font-semibold">{inv.room_name}</span>
+                    <span className="text-[#777777] ml-2">
+                      ({t.invitedBy}: {inv.inviter_name})
+                    </span>
                   </div>
-                ))}
-              </div>
-            )}
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleAcceptRoomInvite(inv)}
+                      className="h-8 px-3 rounded-md bg-white hover:bg-[#E5E5E5] text-black text-[12px] font-semibold"
+                    >
+                      {t.accept}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeclineRoomInvite(inv)}
+                      className="h-8 px-3 rounded-md border border-[#333333] hover:border-[#555555] text-[#CCCCCC] hover:text-white text-[12px]"
+                    >
+                      {t.decline}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
+          {manyUsers && usersExpanded && (
+            <div className="w-full flex items-center gap-2">
+              <div className="relative flex-1 min-w-0 sm:max-w-xs">
+                <Search
+                  className="w-3.5 h-3.5 text-[#666666] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  strokeWidth={2.2}
+                />
+                <input
+                  type="text"
+                  value={targetSearch}
+                  onChange={(e) => setTargetSearch(e.target.value)}
+                  placeholder={t.searchUsers}
+                  className="w-full h-8 pl-8 pr-3 bg-black border border-[#262626] focus:border-[#555555] rounded-lg text-[12px] text-white outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setUsersExpanded(false);
+                  setTargetSearch('');
+                }}
+                className="h-8 px-3 rounded-lg border border-[#262626] hover:border-[#4A4A4A] text-[12px] font-mono-ui text-[#AAAAAA] hover:text-white shrink-0"
+              >
+                {t.collapseUsers}
+              </button>
+            </div>
+          )}
+
+          <div
+            className={`flex items-center gap-1.5 sm:gap-2 ${
+              manyUsers && usersExpanded
+                ? 'flex-wrap'
+                : 'flex-nowrap sm:flex-wrap overflow-x-auto sm:overflow-visible no-scrollbar -mx-3 px-3 sm:mx-0 sm:px-0'
+            }`}
+          >
             <button
               type="button"
               onClick={() => setTarget({ kind: 'all' })}
-              className={`h-10 px-4 rounded-lg text-[13px] font-mono-ui border inline-flex items-center gap-2 transition-all duration-75 ${
+              className={`h-9 sm:h-10 px-3 sm:px-4 rounded-lg text-[12px] sm:text-[13px] font-mono-ui border inline-flex items-center gap-2 shrink-0 transition-all duration-75 ${
                 target.kind === 'all'
                   ? 'bg-white text-black border-white font-semibold'
                   : 'bg-black text-[#BBBBBB] border-[#262626] hover:border-[#4A4A4A] hover:text-white'
               }`}
             >
-              <Users className="w-4 h-4" strokeWidth={2.2} />
+              <Users className="w-4 h-4 shrink-0" strokeWidth={2.2} />
               <span>
                 {t.allOnline} ({onlineFriendsCount})
               </span>
@@ -2149,17 +2578,17 @@ function MainApp() {
               const active = target.kind === 'room' && target.id === room.id;
               const isOwnerOrAdmin = room.created_by === user.id || user.is_admin;
               return (
-                <div key={room.id} className="inline-flex items-center">
+                <div key={room.id} className="inline-flex items-center shrink-0">
                   <button
                     type="button"
                     onClick={() => setTarget({ kind: 'room', id: room.id, name: room.name })}
-                    className={`h-10 px-4 text-[13px] border inline-flex items-center gap-2 transition-all duration-75 rounded-l-lg border-r-0 ${
+                    className={`h-9 sm:h-10 px-3 sm:px-4 text-[12px] sm:text-[13px] border inline-flex items-center gap-2 transition-all duration-75 rounded-l-lg border-r-0 ${
                       active
                         ? 'bg-white text-black border-white font-semibold'
                         : 'bg-black text-[#DDDDDD] border-[#262626] hover:border-[#4A4A4A] hover:text-white'
                     }`}
                   >
-                    <Layers className="w-4 h-4" strokeWidth={2.2} />
+                    <Layers className="w-4 h-4 shrink-0" strokeWidth={2.2} />
                     <span>{room.name}</span>
                     <span
                       className={`text-[11px] font-mono-ui ${
@@ -2173,7 +2602,7 @@ function MainApp() {
                     type="button"
                     onClick={() => handleDeleteRoom(room)}
                     title={isOwnerOrAdmin ? t.delete : t.leaveSquad}
-                    className={`h-10 w-8 rounded-r-lg border flex items-center justify-center transition-all duration-75 ${
+                    className={`h-9 sm:h-10 w-8 rounded-r-lg border flex items-center justify-center transition-all duration-75 ${
                       active
                         ? 'bg-white text-[#555555] hover:text-black border-white border-l-[#DDDDDD]'
                         : 'bg-black text-[#666666] hover:text-[#FF5F5F] border-[#262626] hover:border-[#3B1515]'
@@ -2186,38 +2615,12 @@ function MainApp() {
               );
             })}
 
-            {manyUsers && usersExpanded && (
-              <div className="w-full flex items-center gap-2 mb-1">
-                <div className="relative flex-1 max-w-xs">
-                  <Search
-                    className="w-3.5 h-3.5 text-[#666666] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                    strokeWidth={2.2}
-                  />
-                  <input
-                    type="text"
-                    value={targetSearch}
-                    onChange={(e) => setTargetSearch(e.target.value)}
-                    placeholder={t.searchUsers}
-                    className="w-full h-8 pl-8 pr-3 bg-black border border-[#262626] focus:border-[#555555] rounded-lg text-[12px] text-white outline-none"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUsersExpanded(false);
-                    setTargetSearch('');
-                  }}
-                  className="h-8 px-3 rounded-lg border border-[#262626] hover:border-[#4A4A4A] text-[12px] font-mono-ui text-[#AAAAAA] hover:text-white shrink-0"
-                >
-                  {t.collapseUsers}
-                </button>
-              </div>
-            )}
-
             <div
-              className={`flex flex-wrap items-center gap-2 ${
-                manyUsers && usersExpanded ? 'w-full max-h-36 overflow-y-auto pr-1' : 'contents'
-              }`}
+              className={
+                manyUsers && usersExpanded
+                  ? 'flex flex-wrap items-center gap-1.5 sm:gap-2 w-full max-h-36 overflow-y-auto pr-1'
+                  : 'contents'
+              }
             >
             {displayedUsers.map((u) => {
               const isOnline = onlineIds.has(u.id);
@@ -2234,7 +2637,8 @@ function MainApp() {
                     }
                     setTarget({ kind: 'user', id: u.id, name: u.display_name });
                   }}
-                  className={`h-10 px-4 rounded-lg text-[13px] border inline-flex items-center gap-2.5 transition-all duration-75 ${
+                  title={isDnd ? `${u.display_name} ${t.userInDnd}` : undefined}
+                  className={`h-9 sm:h-10 px-3 sm:px-4 rounded-lg text-[12px] sm:text-[13px] border inline-flex items-center gap-2 sm:gap-2.5 shrink-0 transition-all duration-75 ${
                     isDnd
                       ? 'bg-[#080808] text-[#666666] border-[#1E1E1E] cursor-not-allowed'
                       : active
@@ -2258,11 +2662,6 @@ function MainApp() {
                     />
                   )}
                   <span>{u.display_name}</span>
-                  {isDnd && (
-                    <span className="text-[10px] font-mono-ui uppercase px-1.5 py-0.5 rounded bg-[#141414] border border-[#262626] text-[#777777]">
-                      DND
-                    </span>
-                  )}
                 </button>
               );
             })}
@@ -2272,7 +2671,7 @@ function MainApp() {
               <button
                 type="button"
                 onClick={() => setUsersExpanded(true)}
-                className="h-10 px-3.5 rounded-lg text-[12px] font-mono-ui border border-[#262626] hover:border-[#4A4A4A] bg-[#0A0A0A] text-[#BBBBBB] hover:text-white transition-all duration-75"
+                className="h-9 sm:h-10 px-3 sm:px-3.5 rounded-lg text-[12px] font-mono-ui border border-[#262626] hover:border-[#4A4A4A] bg-[#0A0A0A] text-[#BBBBBB] hover:text-white shrink-0 transition-all duration-75"
               >
                 +{hiddenUsersCount} {t.showMoreUsers}
               </button>
@@ -2281,7 +2680,7 @@ function MainApp() {
             <button
               type="button"
               onClick={() => setTarget({ kind: 'user', id: user.id, name: t.meTest })}
-              className={`h-10 px-3.5 rounded-lg text-[12px] font-mono-ui border transition-all duration-75 ${
+              className={`h-9 sm:h-10 px-3 sm:px-3.5 rounded-lg text-[12px] font-mono-ui border shrink-0 transition-all duration-75 ${
                 target.kind === 'user' && target.id === user.id
                   ? 'bg-white text-black border-white font-semibold'
                   : 'bg-black text-[#777777] border-[#222222] hover:border-[#444444] hover:text-white'
@@ -2293,9 +2692,19 @@ function MainApp() {
         </section>
 
         {/* Controls: Row 1 (Navigation tabs) + Row 2 (Search, Sort, Random, Tags) */}
-        <section className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#1A1A1A]">
-            <div className="flex flex-wrap items-center gap-1">
+        <section className="space-y-2.5 sm:space-y-3">
+          <div className="flex items-center justify-between gap-2 pb-2.5 sm:pb-3 border-b border-[#1A1A1A]">
+            {!isVaultTab && (
+              <h2 className="sm:hidden text-[15px] font-semibold text-white truncate">
+                {mobileSectionTitle}
+              </h2>
+            )}
+
+            <div
+              className={`${
+                isVaultTab ? 'flex' : 'hidden sm:flex'
+              } flex-nowrap sm:flex-wrap items-center gap-1 overflow-x-auto sm:overflow-visible no-scrollbar flex-1 min-w-0`}
+            >
               {(
                 [
                   ['all', t.tabAll],
@@ -2346,7 +2755,7 @@ function MainApp() {
                     setTab(key);
                     if (key !== 'collections') setOpenCollectionId(null);
                   }}
-                  className={`h-9 px-3 text-[13px] rounded-lg border shrink-0 inline-flex items-center gap-1.5 transition-all duration-75 ${
+                  className={`hidden sm:inline-flex h-9 px-3 text-[13px] rounded-lg border shrink-0 items-center gap-1.5 transition-all duration-75 ${
                     tab === key
                       ? 'bg-[#141414] border-[#4A4A4A] text-white font-medium'
                       : 'border-transparent text-[#888888] hover:text-white hover:bg-[#0D0D0D]'
@@ -2358,12 +2767,12 @@ function MainApp() {
               ))}
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               {tab === 'collections' && !openCollection && (
                 <button
                   type="button"
                   onClick={() => setCreateCollectionOpen(true)}
-                  className="h-9 px-3.5 bg-white hover:bg-[#E5E5E5] text-black text-[13px] font-semibold rounded-lg inline-flex items-center gap-1.5 shrink-0 transition-all duration-75"
+                  className="h-9 px-3 sm:px-3.5 bg-white hover:bg-[#E5E5E5] text-black text-[12px] sm:text-[13px] font-semibold rounded-lg inline-flex items-center gap-1.5 shrink-0 transition-all duration-75"
                 >
                   <Plus className="w-4 h-4" strokeWidth={2.25} />
                   <span>{t.newCollection}</span>
@@ -2386,12 +2795,12 @@ function MainApp() {
             </div>
           </div>
 
-          {tab !== 'feed' && tab !== 'stats' && tab !== 'collections' && (
+          {isVaultTab && (
             <div className="space-y-2.5">
-              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-                <div className="relative flex-1 min-w-[200px]">
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <div className="relative flex-1 min-w-0">
                   <Search
-                    className="w-4 h-4 text-[#666666] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    className="w-4 h-4 text-[#666666] absolute left-3 sm:left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={2.2}
                   />
                   <input
@@ -2399,7 +2808,7 @@ function MainApp() {
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder={t.searchPlaceholder}
-                    className="w-full h-10 pl-10 pr-9 bg-[#0A0A0A] border border-[#222222] focus:border-[#555555] rounded-lg text-[13px] text-white outline-none transition-colors duration-75"
+                    className="w-full h-9 sm:h-10 pl-9 sm:pl-10 pr-8 sm:pr-9 bg-[#0A0A0A] border border-[#222222] focus:border-[#555555] rounded-lg text-[13px] text-white outline-none transition-colors duration-75"
                   />
                   {search && (
                     <button
@@ -2417,10 +2826,20 @@ function MainApp() {
                   <button
                     type="button"
                     onClick={() => setSortMenuOpen((o) => !o)}
-                    className="h-10 px-3.5 bg-[#0A0A0A] border border-[#222222] hover:border-[#4A4A4A] rounded-lg text-[12px] font-mono-ui text-[#DDDDDD] hover:text-white inline-flex items-center gap-2 transition-all duration-75"
+                    aria-label={t.sortNewest}
+                    className={`h-9 w-9 sm:h-10 sm:w-auto sm:px-3.5 bg-[#0A0A0A] border rounded-lg text-[12px] font-mono-ui inline-flex items-center justify-center gap-2 transition-all duration-75 ${
+                      sortMode !== 'newest'
+                        ? 'border-[#4A4A4A] text-white'
+                        : 'border-[#222222] hover:border-[#4A4A4A] text-[#DDDDDD] hover:text-white'
+                    }`}
                   >
-                    <ArrowUpDown className="w-3.5 h-3.5 text-[#888888]" strokeWidth={2.2} />
-                    <span>
+                    <ArrowUpDown
+                      className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${
+                        sortMode !== 'newest' ? 'text-white' : 'text-[#888888]'
+                      }`}
+                      strokeWidth={2.2}
+                    />
+                    <span className="hidden sm:inline">
                       {sortMode === 'newest'
                         ? t.sortNewest
                         : sortMode === 'popular'
@@ -2430,7 +2849,7 @@ function MainApp() {
                         : t.sortAz}
                     </span>
                     <ChevronDown
-                      className={`w-3.5 h-3.5 text-[#666666] transition-transform duration-150 ${
+                      className={`hidden sm:block w-3.5 h-3.5 text-[#666666] transition-transform duration-150 ${
                         sortMenuOpen ? 'rotate-180' : ''
                       }`}
                       strokeWidth={2.2}
@@ -2438,7 +2857,7 @@ function MainApp() {
                   </button>
 
                   {sortMenuOpen && (
-                    <div className="absolute right-0 top-12 z-40 w-44 bg-[#0A0A0A] border border-[#2A2A2A] rounded-xl p-1.5 shadow-2xl space-y-0.5">
+                    <div className="absolute right-0 top-11 sm:top-12 z-40 w-44 bg-[#0A0A0A] border border-[#2A2A2A] rounded-xl p-1.5 shadow-2xl space-y-0.5">
                       {(
                         [
                           ['newest', t.sortNewest],
@@ -2477,7 +2896,7 @@ function MainApp() {
                   disabled={filteredMemes.length === 0 || targetIsDnd}
                   title={t.randomMeme}
                   aria-label={t.randomMeme}
-                  className="h-10 px-3.5 rounded-lg border border-[#262626] hover:border-[#4A4A4A] bg-[#0A0A0A] disabled:opacity-40 disabled:cursor-not-allowed text-[12px] font-mono-ui text-[#DDDDDD] hover:text-white inline-flex items-center gap-2 shrink-0 transition-all duration-75"
+                  className="h-9 w-9 sm:h-10 sm:w-auto sm:px-3.5 rounded-lg border border-[#262626] hover:border-[#4A4A4A] bg-[#0A0A0A] disabled:opacity-40 disabled:cursor-not-allowed text-[12px] font-mono-ui text-[#DDDDDD] hover:text-white inline-flex items-center justify-center gap-2 shrink-0 transition-all duration-75"
                 >
                   <Dices className="w-4 h-4" strokeWidth={2.2} />
                   <span className="hidden sm:inline">{t.randomSniped}</span>
@@ -2485,7 +2904,7 @@ function MainApp() {
               </div>
 
               {popularTags.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto sm:overflow-visible no-scrollbar -mx-3 px-3 sm:mx-0 sm:px-0">
                   {popularTags.map((tag) => {
                     const active = activeTag?.toLowerCase() === tag.toLowerCase();
                     return (
@@ -2493,7 +2912,7 @@ function MainApp() {
                         key={tag}
                         type="button"
                         onClick={() => handleTagClick(tag)}
-                        className={`h-7 px-2.5 rounded-md text-[11px] font-mono-ui border transition-all duration-75 ${
+                        className={`h-7 px-2.5 rounded-md text-[11px] font-mono-ui border shrink-0 transition-all duration-75 ${
                           active
                             ? 'bg-white text-black border-white font-semibold'
                             : 'bg-[#0A0A0A] text-[#888888] border-[#222222] hover:border-[#4A4A4A] hover:text-white'
@@ -2510,7 +2929,7 @@ function MainApp() {
                         onClick={() => setActiveTag(null)}
                         title={t.clearTagFilter}
                         aria-label={t.clearTagFilter}
-                        className="h-7 px-2.5 rounded-md text-[11px] font-mono-ui border border-white bg-white text-black font-semibold inline-flex items-center gap-1"
+                        className="h-7 px-2.5 rounded-md text-[11px] font-mono-ui border border-white bg-white text-black font-semibold shrink-0 inline-flex items-center gap-1"
                       >
                         <span>#{activeTag}</span>
                         <X className="w-3 h-3" strokeWidth={2.5} />
@@ -2615,7 +3034,7 @@ function MainApp() {
                 </div>
               ) : (
                 <div
-                  className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 transition-all duration-200 ease-out ${
+                  className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-5 transition-all duration-200 ease-out ${
                     refreshing ? 'opacity-35 translate-y-1 pointer-events-none' : 'opacity-100 translate-y-0'
                   }`}
                 >
@@ -2659,7 +3078,7 @@ function MainApp() {
             </section>
           ) : (
             <section
-              className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 transition-all duration-200 ease-out ${
+              className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-5 transition-all duration-200 ease-out ${
                 refreshing ? 'opacity-35 translate-y-1 pointer-events-none' : 'opacity-100 translate-y-0'
               }`}
             >
@@ -2728,28 +3147,28 @@ function MainApp() {
               refreshing ? 'opacity-35 translate-y-1 pointer-events-none' : 'opacity-100 translate-y-0'
             }`}
           >
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="bg-[#0A0A0A] border border-[#222222] rounded-xl p-5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-4">
+              <div className="bg-[#0A0A0A] border border-[#222222] rounded-xl p-3.5 sm:p-5">
                 <div className="text-[11px] font-mono-ui uppercase tracking-wider text-[#777777]">
                   {t.vaultMemes}
                 </div>
-                <div className="text-[32px] font-semibold text-white mt-1.5 font-mono-ui">
+                <div className="text-[24px] sm:text-[32px] font-semibold text-white mt-1 sm:mt-1.5 font-mono-ui">
                   {stats ? stats.total_memes : '—'}
                 </div>
               </div>
-              <div className="bg-[#0A0A0A] border border-[#222222] rounded-xl p-5">
+              <div className="bg-[#0A0A0A] border border-[#222222] rounded-xl p-3.5 sm:p-5">
                 <div className="text-[11px] font-mono-ui uppercase tracking-wider text-[#777777]">
                   {t.totalSnipes}
                 </div>
-                <div className="text-[32px] font-semibold text-white mt-1.5 font-mono-ui">
+                <div className="text-[24px] sm:text-[32px] font-semibold text-white mt-1 sm:mt-1.5 font-mono-ui">
                   {stats ? stats.total_deliveries : '—'}
                 </div>
               </div>
-              <div className="bg-[#0A0A0A] border border-[#222222] rounded-xl p-5">
+              <div className="col-span-2 sm:col-span-1 bg-[#0A0A0A] border border-[#222222] rounded-xl p-3.5 sm:p-5">
                 <div className="text-[11px] font-mono-ui uppercase tracking-wider text-[#777777]">
                   {t.storageUsed}
                 </div>
-                <div className="text-[32px] font-semibold text-white mt-1.5 font-mono-ui">
+                <div className="text-[24px] sm:text-[32px] font-semibold text-white mt-1 sm:mt-1.5 font-mono-ui">
                   {stats ? formatBytes(stats.total_bytes) : '—'}
                 </div>
                 {stats?.max_total_storage_bytes ? (
@@ -2825,7 +3244,7 @@ function MainApp() {
                 return (
                   <div
                     key={d.id}
-                    className="px-5 py-4 flex items-center justify-between gap-4 hover:bg-[#0D0D0D] transition-colors duration-75"
+                    className="px-3.5 py-3 sm:px-5 sm:py-4 flex items-center justify-between gap-3 sm:gap-4 hover:bg-[#0D0D0D] transition-colors duration-75"
                   >
                     <div className="min-w-0 flex items-center gap-3.5">
                       <div className="w-11 h-11 rounded-lg bg-[#111111] border border-[#262626] flex items-center justify-center shrink-0">
@@ -2860,7 +3279,7 @@ function MainApp() {
                     <button
                       type="button"
                       onClick={() => handleReplay(d)}
-                      className="h-9 px-3.5 border border-[#2E2E2E] hover:border-[#666666] text-[#EDEDED] text-[12px] font-mono-ui rounded-lg inline-flex items-center gap-1.5 shrink-0 transition-all duration-75"
+                      className="h-8 sm:h-9 px-2.5 sm:px-3.5 border border-[#2E2E2E] hover:border-[#666666] text-[#EDEDED] text-[11px] sm:text-[12px] font-mono-ui rounded-lg inline-flex items-center gap-1.5 shrink-0 transition-all duration-75"
                     >
                       <Play className="w-3.5 h-3.5" strokeWidth={2.2} />
                       <span>{t.play}</span>
@@ -2874,7 +3293,7 @@ function MainApp() {
           <section className="border border-dashed border-[#2A2A2A] rounded-xl py-24 flex flex-col items-center justify-center gap-4 text-center px-4">
             <Upload className="w-8 h-8 text-[#555555]" strokeWidth={2.2} />
             <div className="text-[15px] text-[#AAAAAA]">
-              {memes.length === 0 ? t.vaultEmpty : t.noFilterMatch}
+              {memes.length === 0 ? (mobileApp ? t.vaultEmptyMobile : t.vaultEmpty) : t.noFilterMatch}
             </div>
             {memes.length === 0 && (
               <button
@@ -2891,7 +3310,7 @@ function MainApp() {
           </section>
         ) : (
           <section
-            className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 transition-all duration-200 ease-out ${
+            className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-5 transition-all duration-200 ease-out ${
               refreshing ? 'opacity-35 translate-y-1 pointer-events-none' : 'opacity-100 translate-y-0'
             }`}
           >
@@ -2918,6 +3337,93 @@ function MainApp() {
         </div>
       </main>
       </div>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-black/95 backdrop-blur-md border-t border-[#1E1E1E] safe-bottom"
+      >
+        <div className="grid grid-cols-5 items-center h-[60px] px-1">
+          <button
+            type="button"
+            onClick={() => {
+              if (!isVaultTab) setTab('all');
+              setOpenCollectionId(null);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className={`flex flex-col items-center justify-center gap-1 h-full transition-colors duration-75 ${
+              isVaultTab ? 'text-white' : 'text-[#666666] active:text-white'
+            }`}
+          >
+            <LayoutGrid className="w-5 h-5" strokeWidth={isVaultTab ? 2.4 : 2} />
+            <span className="text-[10px] font-medium leading-none truncate max-w-full px-1">
+              {t.navVault}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setTab('collections');
+              setOpenCollectionId(null);
+            }}
+            className={`flex flex-col items-center justify-center gap-1 h-full transition-colors duration-75 ${
+              tab === 'collections' ? 'text-white' : 'text-[#666666] active:text-white'
+            }`}
+          >
+            <FolderOpen className="w-5 h-5" strokeWidth={tab === 'collections' ? 2.4 : 2} />
+            <span className="text-[10px] font-medium leading-none truncate max-w-full px-1">
+              {t.navCollections}
+            </span>
+          </button>
+
+          <div className="flex items-center justify-center h-full">
+            <button
+              type="button"
+              onClick={() => {
+                setUploadFile(null);
+                setUploadOpen(true);
+              }}
+              aria-label={t.upload}
+              className="h-10 w-12 rounded-xl bg-white active:scale-95 text-black flex items-center justify-center shadow-[0_0_20px_rgba(255,255,255,0.12)] transition-transform duration-75"
+            >
+              <Plus className="w-5 h-5" strokeWidth={2.5} />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setTab('feed');
+              setOpenCollectionId(null);
+            }}
+            className={`flex flex-col items-center justify-center gap-1 h-full transition-colors duration-75 ${
+              tab === 'feed' ? 'text-white' : 'text-[#666666] active:text-white'
+            }`}
+          >
+            <Clock className="w-5 h-5" strokeWidth={tab === 'feed' ? 2.4 : 2} />
+            <span className="text-[10px] font-medium leading-none truncate max-w-full px-1">
+              {t.navFeed}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setTab('stats');
+              setOpenCollectionId(null);
+            }}
+            className={`flex flex-col items-center justify-center gap-1 h-full transition-colors duration-75 ${
+              tab === 'stats' ? 'text-white' : 'text-[#666666] active:text-white'
+            }`}
+          >
+            <BarChart3 className="w-5 h-5" strokeWidth={tab === 'stats' ? 2.4 : 2} />
+            <span className="text-[10px] font-medium leading-none truncate max-w-full px-1">
+              {t.navStats}
+            </span>
+          </button>
+        </div>
+      </nav>
 
       {/* Modals */}
       {uploadOpen && (
@@ -3045,6 +3551,25 @@ function MainApp() {
           users={users}
           onlineIds={onlineIds}
           onUsersMutated={() => void refreshUsersAndMe()}
+          onProfileUpdated={(updated) => {
+            setUser(updated);
+            setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+            const token = getToken();
+            const serverUrl = getServerUrl();
+            if (token && serverUrl) {
+              const synced = upsertProfile({
+                id: activeProfileId ?? undefined,
+                serverUrl,
+                token,
+                userId: updated.id,
+                username: updated.username,
+                displayName: updated.display_name,
+              });
+              setProfiles(synced.profiles);
+              setActiveProfileIdState(synced.profile.id);
+            }
+            showToast(t.profileSaved);
+          }}
           profiles={profiles}
           activeProfileId={activeProfileId}
           onSwitchProfile={(p) => void handleSwitchProfile(p)}
@@ -3057,6 +3582,7 @@ function MainApp() {
           sampleMeme={memes[0] || null}
           onSettingsChange={setSettings}
           onLogoutAll={handleLogoutAll}
+          onSignOut={handleLogout}
           initialTab={settingsInitialTab}
           initialUpdateInfo={availableUpdate}
           onUpdateInfoFound={setAvailableUpdate}
@@ -3092,7 +3618,7 @@ function MainApp() {
 
       {toast && (
         <div
-          className={`fixed bottom-6 right-6 z-[60] border text-[13px] font-mono-ui px-4 py-2.5 rounded-lg shadow-2xl max-w-md ${
+          className={`fixed bottom-20 left-3 right-3 sm:left-auto sm:bottom-6 sm:right-6 z-[60] border text-[12px] sm:text-[13px] font-mono-ui px-3.5 sm:px-4 py-2.5 rounded-lg shadow-2xl sm:max-w-md text-center sm:text-left ${
             toast.kind === 'error'
               ? 'bg-[#1A0909] border-[#5A2020] text-[#FF8A8A]'
               : 'bg-[#0A0A0A] border-[#3A3A3A] text-white'

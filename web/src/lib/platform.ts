@@ -1,5 +1,6 @@
 import type {
   ActiveProcessInfo,
+  DeviceInfo,
   HotkeyConfig,
   HotkeyStatus,
   LocalHostConfig,
@@ -9,6 +10,7 @@ import type {
   OverlaySettings,
   ServerProfile,
   UpdateInfo,
+  UpdateProgress,
 } from '../types';
 
 const TOKEN_KEY = 'snipe_token';
@@ -18,6 +20,144 @@ const GITHUB_REPO_KEY = 'snipe_github_repo';
 const PROFILES_KEY = 'snipe_profiles';
 const ACTIVE_PROFILE_KEY = 'snipe_active_profile_id';
 const LOCAL_HOST_KEY = 'snipe_local_host_config';
+const DEVICE_ID_KEY = 'snipe_device_id';
+const CONFIG_TS_KEY = 'snipe_config_ts';
+
+const PERSISTED_KEYS = [
+  TOKEN_KEY,
+  SERVER_URL_KEY,
+  SETTINGS_KEY,
+  GITHUB_REPO_KEY,
+  PROFILES_KEY,
+  ACTIVE_PROFILE_KEY,
+  LOCAL_HOST_KEY,
+  DEVICE_ID_KEY,
+  'snipe_lang',
+  'snipe_last_seen_version',
+] as const;
+
+interface PersistedConfigPayload {
+  schemaVersion: number;
+  appVersion: string;
+  updatedAt: number;
+  entries: Record<string, string>;
+}
+
+let persistTimer: number | null = null;
+let persistListenersAttached = false;
+
+export class ApiError extends Error {
+  status: number;
+  isUnsupported: boolean;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.isUnsupported = status === 404 || status === 405;
+  }
+}
+
+export async function flushPersistentConfig(): Promise<void> {
+  if (!isTauri()) return;
+  if (persistTimer !== null) {
+    window.clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  const entries: Record<string, string> = {};
+  for (const key of PERSISTED_KEYS) {
+    const val = localStorage.getItem(key);
+    if (val !== null) {
+      entries[key] = val;
+    }
+  }
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const updatedAt = await invoke<number>('save_app_config', { entries });
+    if (typeof updatedAt === 'number' && Number.isFinite(updatedAt)) {
+      localStorage.setItem(CONFIG_TS_KEY, String(updatedAt));
+    }
+  } catch {
+    // Keep working with localStorage even if disk write fails
+  }
+}
+
+export function scheduleConfigPersist(): void {
+  if (!isTauri()) return;
+  if (persistTimer !== null) {
+    window.clearTimeout(persistTimer);
+  }
+  persistTimer = window.setTimeout(() => {
+    persistTimer = null;
+    void flushPersistentConfig();
+  }, 150);
+}
+
+export async function hydratePersistentConfig(): Promise<void> {
+  if (!isTauri()) return;
+
+  if (!persistListenersAttached) {
+    persistListenersAttached = true;
+    window.addEventListener('snipe:config-dirty', () => scheduleConfigPersist());
+    window.addEventListener('pagehide', () => {
+      void flushPersistentConfig();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        void flushPersistentConfig();
+      }
+    });
+  }
+
+  let disk: PersistedConfigPayload | null = null;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    disk = await invoke<PersistedConfigPayload | null>('load_app_config');
+  } catch {
+    return;
+  }
+
+  const localTsRaw = localStorage.getItem(CONFIG_TS_KEY);
+  const localTs = localTsRaw ? Number(localTsRaw) || 0 : 0;
+  let hasLocalEntries = false;
+  for (const key of PERSISTED_KEYS) {
+    if (localStorage.getItem(key) !== null) {
+      hasLocalEntries = true;
+      break;
+    }
+  }
+
+  if (disk && disk.entries && typeof disk.entries === 'object') {
+    let hydratedAny = false;
+    for (const [k, v] of Object.entries(disk.entries)) {
+      if (typeof v !== 'string') continue;
+      const existing = localStorage.getItem(k);
+      if (existing === null || (disk.updatedAt > localTs && existing !== v)) {
+        localStorage.setItem(k, v);
+        hydratedAny = true;
+      }
+    }
+    if (disk.updatedAt >= localTs) {
+      localStorage.setItem(CONFIG_TS_KEY, String(disk.updatedAt));
+    }
+    // Check if localStorage has keys missing on disk (e.g. newly added keys)
+    const missingOnDisk = PERSISTED_KEYS.some(
+      (k) => localStorage.getItem(k) !== null && !(k in disk!.entries)
+    );
+    if (missingOnDisk && !hydratedAny) {
+      await flushPersistentConfig();
+    }
+  } else if (hasLocalEntries) {
+    // First run after upgrading from v1.0/v1.1/v1.2: seed disk config from localStorage
+    await flushPersistentConfig();
+  }
+}
+
+export async function openConfigDir(): Promise<void> {
+  if (!isDesktopApp()) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('open_config_dir');
+}
 
 export const DEFAULT_HOTKEYS: HotkeyConfig = {
   skip: 'Ctrl+Alt+X',
@@ -39,6 +179,9 @@ export const DEFAULT_SETTINGS: OverlaySettings = {
   dndUntil: null,
   clickToClose: false,
   closeToTray: true,
+  startMinimized: false,
+  backgroundService: true,
+  deviceMuted: false,
   hotkeys: { ...DEFAULT_HOTKEYS },
   excludedProcesses: [],
 };
@@ -79,6 +222,25 @@ export function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
+export function isMobileApp(): boolean {
+  return isTauri() && /android|iphone|ipad/i.test(navigator.userAgent || '');
+}
+
+export function isDesktopApp(): boolean {
+  return isTauri() && !isMobileApp();
+}
+
+export function isLinuxPlatform(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  if (isMobileApp()) return false;
+  return /linux/i.test(navigator.userAgent);
+}
+
+export function getClientKind(): 'desktop' | 'mobile' | 'web' {
+  if (!isTauri()) return 'web';
+  return isMobileApp() ? 'mobile' : 'desktop';
+}
+
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
 }
@@ -89,6 +251,7 @@ export function setToken(token: string | null): void {
   } else {
     localStorage.removeItem(TOKEN_KEY);
   }
+  scheduleConfigPersist();
 }
 
 export function getServerUrl(): string {
@@ -110,6 +273,7 @@ export function setServerUrl(url: string): void {
   } else {
     localStorage.removeItem(SERVER_URL_KEY);
   }
+  scheduleConfigPersist();
 }
 
 export const GITHUB_REPO_URL = 'https://github.com/thedreamty/snipe';
@@ -121,7 +285,7 @@ export function getGithubRepo(): string {
 }
 
 export async function openGithubRepo(): Promise<void> {
-  if (isTauri()) {
+  if (isDesktopApp()) {
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('open_external_url', { url: GITHUB_REPO_URL });
     return;
@@ -136,6 +300,7 @@ export function setGithubRepo(repo: string): void {
   } else {
     localStorage.removeItem(GITHUB_REPO_KEY);
   }
+  scheduleConfigPersist();
 }
 
 export function resolveMediaUrl(relativeOrAbs: string, base?: string): string {
@@ -175,6 +340,7 @@ export function loadProfiles(): ServerProfile[] {
 
 export function saveProfiles(profiles: ServerProfile[]): void {
   localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles));
+  scheduleConfigPersist();
 }
 
 export function getActiveProfileId(): string | null {
@@ -187,6 +353,7 @@ export function setActiveProfileId(id: string | null): void {
   } else {
     localStorage.removeItem(ACTIVE_PROFILE_KEY);
   }
+  scheduleConfigPersist();
 }
 
 export function upsertProfile(entry: {
@@ -263,11 +430,157 @@ export function removeProfile(id: string): {
   return { profiles: next, nextActive: current };
 }
 
-export function getWsUrl(token: string): string {
+export function getOrCreateDeviceId(): string {
+  const saved = localStorage.getItem(DEVICE_ID_KEY);
+  if (saved && saved.trim()) return saved.trim();
+  const id =
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  localStorage.setItem(DEVICE_ID_KEY, id);
+  scheduleConfigPersist();
+  return id;
+}
+
+export async function getDeviceInfo(): Promise<DeviceInfo> {
+  if (isTauri()) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      return await invoke<DeviceInfo>('get_device_info');
+    } catch {
+      // Fallback below
+    }
+  }
+  const ua = (typeof navigator !== 'undefined' ? navigator.userAgent : '').toLowerCase();
+  if (ua.includes('android')) return { name: 'Android', platform: 'android' };
+  if (ua.includes('iphone') || ua.includes('ipad')) return { name: 'iPhone', platform: 'ios' };
+  if (ua.includes('windows')) return { name: 'Windows PC', platform: 'windows' };
+  if (ua.includes('mac os') || ua.includes('macintosh')) return { name: 'Mac', platform: 'macos' };
+  if (ua.includes('linux')) return { name: 'Linux PC', platform: 'linux' };
+  return { name: 'Browser', platform: 'web' };
+}
+
+export function getWsUrl(
+  token: string,
+  opts?: {
+    deviceId?: string;
+    deviceName?: string;
+    platform?: string;
+    forceClient?: 'desktop' | 'mobile' | 'web';
+  }
+): string {
   const root = getServerUrl();
   const wsBase = root.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
-  const client = isTauri() ? 'desktop' : 'web';
-  return `${wsBase}/api/ws?token=${encodeURIComponent(token)}&client=${client}`;
+  const kind = opts?.forceClient ?? getClientKind();
+  const params = new URLSearchParams({
+    token,
+    client: kind,
+  });
+  if (opts?.deviceId) params.set('device_id', opts.deviceId);
+  if (opts?.deviceName) params.set('device_name', opts.deviceName);
+  if (opts?.platform) params.set('platform', opts.platform);
+  return `${wsBase}/api/ws?${params.toString()}`;
+}
+
+interface SnipeAndroidNativeBridge {
+  canDrawOverlays(): boolean;
+  requestOverlayPermission(): void;
+  hasNotificationPermission(): boolean;
+  requestNotificationPermission(): void;
+  isIgnoringBatteryOptimizations(): boolean;
+  requestIgnoreBatteryOptimizations(): void;
+  canRequestPackageInstalls(): boolean;
+  requestInstallPackagesPermission(): void;
+  isServiceRunning(): boolean;
+  startService(configJson: string): void;
+  updateConfig(configJson: string): void;
+  showTestOverlay(payloadJson: string): void;
+  skipOverlay(): void;
+  clearQueue(): void;
+  stopService(): void;
+  downloadAndInstallUpdate(downloadUrl: string): void;
+}
+
+function getAndroidBridge(): SnipeAndroidNativeBridge | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as { SnipeAndroid?: SnipeAndroidNativeBridge };
+  return w.SnipeAndroid ?? null;
+}
+
+export function hasAndroidOverlayBridge(): boolean {
+  return Boolean(getAndroidBridge());
+}
+
+export function canAndroidDrawOverlays(): boolean {
+  const b = getAndroidBridge();
+  if (!b) return false;
+  try {
+    return Boolean(b.canDrawOverlays());
+  } catch {
+    return false;
+  }
+}
+
+export function requestAndroidOverlayPermission(): void {
+  getAndroidBridge()?.requestOverlayPermission();
+}
+
+export function requestAndroidNotificationPermission(): void {
+  getAndroidBridge()?.requestNotificationPermission();
+}
+
+export function hasAndroidNotificationPermission(): boolean {
+  const b = getAndroidBridge();
+  if (!b) return false;
+  try {
+    return Boolean(b.hasNotificationPermission());
+  } catch {
+    return false;
+  }
+}
+
+export function isAndroidIgnoringBatteryOptimizations(): boolean {
+  const b = getAndroidBridge();
+  if (!b) return false;
+  try {
+    return Boolean(b.isIgnoringBatteryOptimizations());
+  } catch {
+    return false;
+  }
+}
+
+export function requestAndroidIgnoreBatteryOptimizations(): void {
+  getAndroidBridge()?.requestIgnoreBatteryOptimizations();
+}
+
+export function isAndroidOverlayServiceRunning(): boolean {
+  const b = getAndroidBridge();
+  if (!b) return false;
+  try {
+    return Boolean(b.isServiceRunning());
+  } catch {
+    return false;
+  }
+}
+
+export function startAndroidOverlayService(config: Record<string, unknown>): void {
+  getAndroidBridge()?.startService(JSON.stringify(config));
+}
+
+export function updateAndroidOverlayConfig(config: Record<string, unknown>): void {
+  getAndroidBridge()?.updateConfig(JSON.stringify(config));
+}
+
+export function showAndroidTestOverlay(payload: OverlayPayload): void {
+  getAndroidBridge()?.showTestOverlay(JSON.stringify(payload));
+}
+
+export function skipAndroidOverlay(): void {
+  getAndroidBridge()?.skipOverlay();
+}
+
+export function stopAndroidOverlayService(): void {
+  getAndroidBridge()?.stopService();
 }
 
 export function loadOverlaySettings(): OverlaySettings {
@@ -314,6 +627,9 @@ export function loadOverlaySettings(): OverlaySettings {
       dndUntil: dndExpired || !parsed.dnd ? null : rawDndUntil,
       clickToClose: Boolean(parsed.clickToClose),
       closeToTray: parsed.closeToTray !== false,
+      startMinimized: Boolean(parsed.startMinimized),
+      backgroundService: parsed.backgroundService !== false,
+      deviceMuted: Boolean(parsed.deviceMuted),
       hotkeys: {
         skip: parsed.hotkeys?.skip ?? DEFAULT_HOTKEYS.skip,
         stopAll: parsed.hotkeys?.stopAll ?? DEFAULT_HOTKEYS.stopAll,
@@ -330,7 +646,21 @@ export function loadOverlaySettings(): OverlaySettings {
 }
 
 export function saveOverlaySettings(settings: OverlaySettings): void {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (raw) {
+      const existing = JSON.parse(raw);
+      if (existing && typeof existing === 'object' && !Array.isArray(existing)) {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...existing, ...settings }));
+        scheduleConfigPersist();
+        return;
+      }
+    }
+  } catch {
+    // Fall through to clean overwrite
+  }
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  scheduleConfigPersist();
 }
 
 export async function apiFetch<T>(
@@ -355,13 +685,21 @@ export async function apiFetch<T>(
   });
 
   const isJson = (res.headers.get('content-type') || '').includes('application/json');
-  const data = isJson ? await res.json() : null;
+  let data: unknown = null;
+  if (isJson) {
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+  }
 
   if (!res.ok) {
-    const msg =
-      (data && typeof data === 'object' && 'error' in data && String(data.error)) ||
-      `HTTP ${res.status}`;
-    throw new Error(msg);
+    const errText =
+      data && typeof data === 'object' && 'error' in data
+        ? String((data as { error: unknown }).error)
+        : '';
+    throw new ApiError(errText || `HTTP ${res.status}`, res.status);
   }
   return data as T;
 }
@@ -370,61 +708,61 @@ export async function triggerDesktopOverlay(
   payload: OverlayPayload,
   position: string
 ): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopApp()) return;
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('trigger_overlay', { payload, position });
 }
 
 export async function overlayFinished(): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopApp()) return;
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('overlay_finished');
 }
 
 export async function skipDesktopOverlay(): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopApp()) return;
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('skip_overlay');
 }
 
 export async function hideDesktopOverlay(): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopApp()) return;
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('hide_overlay');
 }
 
 export async function resetDesktopOverlay(): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopApp()) return;
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('reset_overlay_state');
 }
 
 export async function syncDesktopDnd(enabled: boolean): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopApp()) return;
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('set_dnd', { enabled });
 }
 
 export async function setDesktopClickToClose(enabled: boolean): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopApp()) return;
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('set_click_to_close', { enabled });
 }
 
 export async function setDesktopCloseToTray(enabled: boolean): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopApp()) return;
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('set_close_to_tray', { enabled });
 }
 
 export async function setDesktopMaxQueue(limit: number): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopApp()) return;
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('set_max_queue', { limit: Math.max(1, Math.min(50, Math.round(limit))) });
 }
 
 export async function setDesktopOverlayVolume(volume: number): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopApp()) return;
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('set_overlay_volume', { volume: Math.max(0, Math.min(1, volume)) });
 }
@@ -434,7 +772,7 @@ export async function setDesktopOverlayAppearance(
   opacity: number,
   position?: string
 ): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopApp()) return;
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('set_overlay_appearance', {
     scale: Math.max(0.5, Math.min(1.5, scale)),
@@ -444,13 +782,13 @@ export async function setDesktopOverlayAppearance(
 }
 
 export async function listDesktopMonitors(): Promise<MonitorInfo[]> {
-  if (!isTauri()) return [];
+  if (!isDesktopApp()) return [];
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<MonitorInfo[]>('list_monitors');
 }
 
 export async function setDesktopOverlayMonitor(monitorName: string | null): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopApp()) return;
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('set_overlay_monitor', { monitorName: monitorName || null });
 }
@@ -478,10 +816,11 @@ export function loadLocalHostConfig(): LocalHostConfig {
 
 export function saveLocalHostConfig(cfg: LocalHostConfig): void {
   localStorage.setItem(LOCAL_HOST_KEY, JSON.stringify(cfg));
+  scheduleConfigPersist();
 }
 
 export async function getLocalHostStatus(): Promise<LocalHostStatus | null> {
-  if (!isTauri()) return null;
+  if (!isDesktopApp()) return null;
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<LocalHostStatus>('get_local_host_status');
 }
@@ -500,45 +839,51 @@ export async function stopLocalHost(): Promise<LocalHostStatus> {
 }
 
 export async function openLocalHostDataDir(): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopApp()) return;
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('open_local_host_data_dir');
 }
 
 export async function setDesktopTrayLang(lang: 'ru' | 'en'): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopApp()) return;
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('set_tray_lang', { lang });
 }
 
 export async function listActiveProcesses(): Promise<ActiveProcessInfo[]> {
-  if (!isTauri()) return [];
+  if (!isDesktopApp()) return [];
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<ActiveProcessInfo[]>('list_active_processes');
 }
 
 export async function setDesktopExcludedProcesses(processesList: string[]): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopApp()) return;
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('set_excluded_processes', { processesList });
 }
 
 export async function updateDesktopShortcuts(config: HotkeyConfig): Promise<HotkeyStatus | null> {
-  if (!isTauri()) return null;
+  if (!isDesktopApp()) return null;
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<HotkeyStatus>('update_shortcuts', { config });
 }
 
 export async function getDesktopAutostart(): Promise<boolean> {
-  if (!isTauri()) return false;
+  if (!isDesktopApp()) return false;
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<boolean>('get_autostart');
 }
 
-export async function setDesktopAutostart(enabled: boolean): Promise<void> {
-  if (!isTauri()) return;
+export async function getDesktopAutostartMinimized(): Promise<boolean> {
+  if (!isDesktopApp()) return false;
   const { invoke } = await import('@tauri-apps/api/core');
-  await invoke('set_autostart', { enabled });
+  return invoke<boolean>('get_autostart_minimized');
+}
+
+export async function setDesktopAutostart(enabled: boolean, minimized = false): Promise<void> {
+  if (!isDesktopApp()) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('set_autostart', { enabled, minimized });
 }
 
 export async function getDesktopVersion(): Promise<string> {
@@ -553,8 +898,71 @@ export async function checkDesktopUpdate(repo: string): Promise<UpdateInfo> {
 }
 
 export async function installDesktopUpdate(downloadUrl: string): Promise<void> {
+  if (isMobileApp()) {
+    const bridge = getAndroidBridge();
+    if (bridge && typeof bridge.downloadAndInstallUpdate === 'function') {
+      return new Promise<void>((resolve, reject) => {
+        const onDone = (ev: Event) => {
+          window.removeEventListener('snipe:android-update-done', onDone);
+          const detail = (ev as CustomEvent<{ ok?: boolean; error?: string | null }>).detail;
+          if (detail?.ok) {
+            resolve();
+          } else {
+            reject(new Error(detail?.error || 'Failed to install update'));
+          }
+        };
+        window.addEventListener('snipe:android-update-done', onDone);
+        try {
+          bridge.downloadAndInstallUpdate(downloadUrl);
+        } catch (err) {
+          window.removeEventListener('snipe:android-update-done', onDone);
+          reject(err);
+        }
+      });
+    }
+    window.open(downloadUrl, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  await flushPersistentConfig().catch(() => {});
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('install_update', { downloadUrl });
+}
+
+export async function onUpdateProgress(cb: (p: UpdateProgress) => void): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  const onAndroidProgress = (ev: Event) => {
+    const detail = (ev as CustomEvent<UpdateProgress>).detail;
+    if (detail && typeof detail.stage === 'string') {
+      cb(detail);
+    }
+  };
+  window.addEventListener('snipe:android-update-progress', onAndroidProgress);
+  const { listen } = await import('@tauri-apps/api/event');
+  const unlisten = await listen<UpdateProgress>('snipe:update-progress', (ev) => {
+    cb(ev.payload);
+  });
+  return () => {
+    window.removeEventListener('snipe:android-update-progress', onAndroidProgress);
+    unlisten();
+  };
+}
+
+export async function openReleasePage(url: string): Promise<void> {
+  const trimmed = url.trim();
+  if (
+    isTauri() &&
+    (trimmed === 'https://github.com/thedreamty/snipe' ||
+      trimmed.startsWith('https://github.com/thedreamty/snipe/'))
+  ) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('open_external_url', { url: trimmed });
+      return;
+    } catch {
+      // Fall back to browser window.open
+    }
+  }
+  window.open(trimmed, '_blank', 'noopener,noreferrer');
 }
 
 export function formatBytes(bytes: number): string {

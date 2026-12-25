@@ -10,6 +10,11 @@ html,
 body,
 #root {
   min-height: 100%;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+  touch-action: manipulation;
   margin: 0;
   padding: 0;
   font-family: var(--font-sans);
@@ -255,4 +260,53 @@ body:not(.overlay-mode) {
 .animate-eq-bar {
   transform-origin: bottom center;
   animation: eq-bounce 760ms ease-in-out infinite;
+}
+
+/* Mobile notch / gesture bar safe areas */
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (max-width: 639.98px) {
+  .modal-safe-top {
+    padding-top: calc(0.875rem + env(safe-area-inset-top, 0px));
+  }
+  .modal-safe-bottom {
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Hide Edge/WebView2 built-in password reveal icon so only our custom toggle shows */
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear {
+  display: none;
+}
+
+/* Native app feel: disable accidental UI text selection, keep inputs & explicit selectable text */
+html,
+body,
+#root {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+input,
+textarea,
+[contenteditable="true"],
+.select-text {
+  -webkit-user-select: text;
+  user-select: text;
 }

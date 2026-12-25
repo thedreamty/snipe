@@ -1,35 +1,33 @@
 <!-- en -->
-## SNIPE v1.2.0
+## SNIPE v1.3.0
 
 ### What's New
-- **Meme Preview & Custom Player** — Full preview on click with a built-in video/audio player (seek, loop, volume, fullscreen, equalizer, `Space` / `M` / `F` / `←` / `→`).
-- **Monitor Picker** — Choose which display receives overlays in **Settings → Overlay**.
-- **Timed Do Not Disturb** — Pause memes for **15 min**, **1 hour**, **3 hours**, or **until turned off** from the header or tray.
-- **Sorting, Tags & Random** — Sort by **Newest / Popular / Largest / A–Z**, filter by clickable `#tags`, and send a random meme from the vault or collection.
-- **Collections** — Adaptive covers for 1, 2, 3, and 4+ memes, plus editing name, description, and privacy.
-- **Admin Storage Limit** — Set total disk quota live in **Settings → Admin → Storage** (with a usage bar in **Stats**).
-- **Audio Loudness Normalization** — Optional toggle when uploading or importing videos and audio.
+- **Android App** — Mobile-first UI, background overlay service over other apps, custom icon, portrait position editor, and built-in APK updater.
+- **Linux Desktop Client** — Native AppImage / `.deb` / one-command installer with proper always-on-top overlays and in-app self-updates.
+- **Per-Device Mute Control** — Mute memes on just this device, selected devices, or all devices at once (with timers and platform icons).
+- **Random Screen Position & 7 Zones** — Optionally pop memes up at a random spot on screen, plus new top-center and bottom-center slots.
+- **Account Profile & Startup** — Change display name and password in settings, password visibility toggle, and start minimized to tray.
+- **One-Command Server Installer** — Interactive Linux script to deploy or update a private SNIPE server in minutes.
 
 ### Fixes
-- Hidden overlays no longer block mouse clicks on the desktop or in other windows.
-- Unsupported files now show a clear error alert on drop, paste, or file pick.
-- Cleaner two-row toolbar, drag-and-drop positioned below the header, and smoother tab transitions.
+- Fixed desktop update installation and added step-by-step progress bar.
+- Settings and profiles now persist safely across updates.
+- Replaced cryptic "DND" labels with clear mute controls and fixed accidental UI text selection.
 <!-- /en -->
 
 <!-- ru -->
-## SNIPE v1.2.0
+## SNIPE v1.3.0
 
 ### Что нового
-- **Предпросмотр мемов со своим плеером** — полный просмотр по клику со встроенным видео/аудиоплеером (перемотка, повтор, громкость, полный экран, эквалайзер, `Space` / `M` / `F` / `←` / `→`).
-- **Выбор монитора** — в **Настройки → Оверлей** можно выбрать экран, на который прилетают мемы.
-- **Временный DND** — «Не беспокоить» на **15 мин**, **1 час**, **3 часа** или **пока не выключу** из шапки и трея.
-- **Сортировка, теги и случайный мем** — сортировка (**Новые / Популярные / По размеру / А–Я**), фильтр по `#тегам` и кнопка случайного мема в базе и коллекциях.
-- **Коллекции** — адаптивные обложки для 1, 2, 3 и 4+ мемов, а также редактирование названия, описания и приватности.
-- **Лимит памяти в админке** — настройка общего лимита диска без рестарта в **Настройки → Админ → Память** (плюс шкала в **Статистике**).
-- **Выравнивание громкости** — опциональный тумблер при загрузке и импорте видео/аудио.
+- **Приложение для Android** — мобильный интерфейс, фоновая служба оверлея поверх других приложений, иконка SNIPE, вертикальный редактор позиций и встроенный апдейтер APK.
+- **Нативный клиент для Linux** — готовый AppImage / `.deb` / установка одной командой, корректный оверлей поверх окон и автообновление.
+- **Отключение по устройствам** — выключайте мемы только на этом устройстве, на выбранных или сразу на всех (с таймерами и иконками платформ).
+- **Случайное место на экране и 7 зон** — опциональное случайное появление мемов, плюс новые позиции сверху и снизу по центру.
+- **Профиль и запуск** — смена ника и пароля в настройках, кнопка показа пароля и запуск с системой в свёрнутом виде.
+- **Установка сервера одной командой** — интерактивный скрипт для быстрого запуска и обновления своего сервера на Linux.
 
 ### Исправления
-- Скрытый оверлей больше не перехватывает клики на рабочем столе и в окнах.
-- Неподдерживаемые форматы файлов теперь показывают понятное уведомление.
-- Переработана панель вкладок и поиска, drag-and-drop сдвинут ниже хедера, добавлены плавные переходы.
+- Исправлена установка обновлений на десктопе, добавлен пошаговый прогресс-бар.
+- Настройки и профили теперь надёжно сохраняются между обновлениями.
+- Непонятное сокращение «DND» заменено на понятные кнопки отключения мемов, убрано случайное выделение текста в интерфейсе.
 <!-- /ru -->

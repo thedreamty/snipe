@@ -74,7 +74,11 @@ impl EmbeddedServerHandle {
 }
 
 async fn health() -> Json<serde_json::Value> {
-    Json(json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") }))
+    Json(json!({
+        "status": "ok",
+        "version": env!("CARGO_PKG_VERSION"),
+        "api_version": 2
+    }))
 }
 
 async fn build_app(config: &ServerConfig) -> Result<(Router, Option<String>), String> {
@@ -156,7 +160,8 @@ async fn build_app(config: &ServerConfig) -> Result<(Router, Option<String>), St
         .route("/auth/setup-status", get(auth::setup_status))
         .route("/auth/register", post(auth::register))
         .route("/auth/login", post(auth::login))
-        .route("/auth/me", get(auth::me))
+        .route("/auth/me", get(auth::me).patch(auth::update_me))
+        .route("/auth/password", post(auth::change_password))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/logout-all", post(auth::logout_all))
         .route(
@@ -175,6 +180,8 @@ async fn build_app(config: &ServerConfig) -> Result<(Router, Option<String>), St
         .route("/invites/{code}", delete(auth::delete_invite))
         .route("/users", get(auth::list_users))
         .route("/users/me/dnd", post(auth::set_my_dnd))
+        .route("/users/me/devices", get(auth::get_my_devices))
+        .route("/users/me/devices/mute", post(auth::set_my_device_mute))
         .route(
             "/users/me/blocks",
             get(auth::list_blocks)

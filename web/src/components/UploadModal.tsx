@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AudioLines, Upload, X, FileAudio, Film, Image as ImageIcon, Link2 } from 'lucide-react';
 import { VideoTrimmer, type TrimRange } from './VideoTrimmer';
-import { apiFetch, formatBytes, isSupportedMediaFile } from '../lib/platform';
+import { apiFetch, formatBytes, isMobileApp, isSupportedMediaFile } from '../lib/platform';
 import type { I18nDict } from '../lib/i18n';
 import type { Meme } from '../types';
 
@@ -142,9 +142,9 @@ export function UploadModal({ t, initialFile, onClose, onUploaded }: Props) {
   const isAudio = Boolean(file?.type.startsWith('audio/'));
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-      <div className="w-full max-w-[540px] max-h-[90vh] flex flex-col bg-[#0A0A0A] border border-[#262626] rounded-xl overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#1E1E1E] shrink-0">
+    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-0 sm:p-4">
+      <div className="w-full h-full sm:h-auto sm:max-w-[540px] sm:max-h-[90vh] flex flex-col bg-[#0A0A0A] sm:border border-[#262626] rounded-none sm:rounded-xl overflow-hidden">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#1E1E1E] shrink-0 modal-safe-top">
           <span className="text-[15px] font-semibold text-white">{t.uploadMeme}</span>
           <button
             type="button"
@@ -156,7 +156,7 @@ export function UploadModal({ t, initialFile, onClose, onUploaded }: Props) {
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-5">
+        <form onSubmit={handleSubmit} className="p-4 sm:p-6 flex-1 min-h-0 overflow-y-auto space-y-5 modal-safe-bottom">
           {/* File / From URL mode switch */}
           <div className="grid grid-cols-2 gap-1.5 p-1.5 bg-black border border-[#1E1E1E] rounded-lg">
             <button
@@ -265,7 +265,9 @@ export function UploadModal({ t, initialFile, onClose, onUploaded }: Props) {
                   ) : (
                     <div className="py-12 px-5 flex flex-col items-center gap-2.5 text-[#888888]">
                       <Upload className="w-6 h-6 text-white" strokeWidth={2.2} />
-                      <span className="text-[14px] font-medium text-white">{t.dropOrPick}</span>
+                      <span className="text-[14px] font-medium text-white">
+                        {isMobileApp() ? t.dropOrPickMobile : t.dropOrPick}
+                      </span>
                       <div className="flex items-center gap-4 text-[12px] font-mono-ui text-[#777777] mt-1">
                         <span className="inline-flex items-center gap-1.5">
                           <ImageIcon className="w-3.5 h-3.5" strokeWidth={2.2} />

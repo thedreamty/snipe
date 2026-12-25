@@ -222,10 +222,10 @@ export function MemePreviewModal({
   const VolumeIcon = muted || playerVol === 0 ? VolumeX : playerVol < 0.5 ? Volume1 : Volume2;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4">
-      <div className="w-full max-w-3xl bg-[#0A0A0A] border border-[#262626] rounded-xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-50 bg-black/90 sm:bg-black/85 flex items-center justify-center p-0 sm:p-4">
+      <div className="w-full h-full sm:h-auto sm:max-w-3xl bg-[#0A0A0A] sm:border border-[#262626] rounded-none sm:rounded-xl overflow-hidden flex flex-col sm:max-h-[90vh]">
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[#1E1E1E] shrink-0">
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 sm:py-3.5 border-b border-[#1E1E1E] shrink-0 modal-safe-top">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="px-2 py-0.5 rounded-md bg-black border border-[#2A2A2A] text-[11px] font-mono-ui uppercase text-[#DDDDDD] shrink-0">
               {meme.ext}
@@ -271,7 +271,7 @@ export function MemePreviewModal({
         </div>
 
         {/* Media stage */}
-        <div className="relative bg-black flex items-center justify-center min-h-[260px] overflow-hidden">
+        <div className="relative bg-black flex-1 sm:flex-none flex items-center justify-center min-h-[260px] overflow-hidden">
           {meme.media_kind === 'image' && (
             <div className="p-3 flex items-center justify-center w-full max-h-[65vh]">
               <img
@@ -413,7 +413,7 @@ export function MemePreviewModal({
           )}
 
           {meme.media_kind === 'audio' && (
-            <div className="w-full flex items-center justify-center p-6">
+            <div className="w-full flex items-center justify-center p-3.5 sm:p-6">
               <audio
                 key={meme.id}
                 ref={audioRef}
@@ -434,7 +434,7 @@ export function MemePreviewModal({
                 onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
               />
 
-              <div className="w-full max-w-lg my-4 p-6 bg-[#070707] border border-[#1E1E1E] rounded-xl space-y-5">
+              <div className="w-full max-w-lg my-4 p-4 sm:p-6 bg-[#070707] border border-[#1E1E1E] rounded-xl space-y-5">
                 <div className="flex items-center gap-4 min-w-0">
                   <div className="w-14 h-14 rounded-xl border border-[#2A2A2A] bg-[#0F0F0F] flex items-center justify-center shrink-0">
                     {playing ? (
@@ -525,7 +525,7 @@ export function MemePreviewModal({
                       value={muted ? 0 : Math.round(playerVol * 100)}
                       style={sliderStyle(muted ? 0 : playerVol * 100, 0, 100)}
                       onChange={(e) => handleVolumeChange(parseFloat(e.target.value))}
-                      className="snipe-slider w-24"
+                      className="snipe-slider w-16 sm:w-24"
                       aria-label="Volume"
                     />
                   </div>
@@ -536,7 +536,7 @@ export function MemePreviewModal({
         </div>
 
         {/* Footer metadata & actions */}
-        <div className="px-5 py-4 border-t border-[#1E1E1E] flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-t border-[#1E1E1E] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0 modal-safe-bottom">
           <div className="min-w-0 flex-1 space-y-1.5">
             <div className="text-[13px] font-mono-ui text-[#AAAAAA] truncate">
               {meme.uploader_name} · {formatBytes(meme.size_bytes)}
@@ -562,12 +562,12 @@ export function MemePreviewModal({
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 w-full sm:w-auto shrink-0">
             <button
               type="button"
               onClick={handleSnipeClick}
               disabled={targetIsDnd}
-              className={`relative overflow-hidden h-10 px-4 text-[12px] font-semibold font-mono-ui tracking-wide rounded-lg inline-flex items-center justify-center gap-1.5 min-w-0 transition-all duration-75 ${
+              className={`relative overflow-hidden flex-1 sm:flex-none h-10 px-4 text-[12px] font-semibold font-mono-ui tracking-wide rounded-lg inline-flex items-center justify-center gap-1.5 min-w-0 transition-all duration-75 ${
                 targetIsDnd
                   ? 'bg-[#141414] border border-[#262626] text-[#666666] cursor-not-allowed'
                   : 'bg-white hover:bg-[#E5E5E5] active:scale-[0.95] text-black'
@@ -582,7 +582,7 @@ export function MemePreviewModal({
                   <span>{t.sent}</span>
                 </>
               ) : targetIsDnd ? (
-                <span className="truncate">{targetLabel} (DND)</span>
+                <span className="truncate">{targetLabel} ({t.dndShort})</span>
               ) : (
                 <span className="truncate">
                   {t.snipeTo} {targetLabel}

@@ -1395,7 +1395,7 @@ pub async fn create_snipe(
                 Json(json!({ "error": "This user has blocked snipes from you" })),
             );
         }
-        if tid != &user.id && (dnd_flag != 0 || state.hub.is_dnd(tid).await) {
+        if tid != &user.id && (dnd_flag != 0 || state.hub.is_effectively_dnd(tid).await) {
             return (
                 StatusCode::CONFLICT,
                 Json(json!({
@@ -1490,7 +1490,11 @@ pub async fn create_snipe(
     };
 
     let delivered_count = if let Some(ref tid) = target_user_id {
-        state.hub.send_to_user(tid, &event).await
+        let is_self_test = tid == &user.id;
+        state
+            .hub
+            .send_snipe_to_user(tid, &event, is_self_test)
+            .await
     } else if target_room_id.is_some() {
         let mut count = 0usize;
         let only_self = room_member_ids.len() == 1 && room_member_ids[0] == user.id;
@@ -1498,11 +1502,16 @@ pub async fn create_snipe(
             if !only_self
                 && (member_id == user.id
                     || blockers.contains(&member_id)
-                    || state.hub.is_dnd(&member_id).await)
+                    || state.hub.is_effectively_dnd(&member_id).await)
             {
                 continue;
             }
-            if state.hub.send_to_user(&member_id, &event).await > 0 {
+            if state
+                .hub
+                .send_snipe_to_user(&member_id, &event, only_self)
+                .await
+                > 0
+            {
                 count += 1;
             }
         }

@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { hydratePersistentConfig } from './lib/platform';
 import './index.css';
 
 if ('serviceWorker' in navigator && !('__TAURI_INTERNALS__' in window)) {
@@ -9,8 +10,13 @@ if ('serviceWorker' in navigator && !('__TAURI_INTERNALS__' in window)) {
   });
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>
-);
+async function bootstrap() {
+  await hydratePersistentConfig().catch(() => {});
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>
+  );
+}
+
+void bootstrap();

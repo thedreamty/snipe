@@ -1,6 +1,6 @@
 use std::{
     collections::HashSet,
-    net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs},
+    net::{Ipv4Addr, SocketAddr},
     path::PathBuf,
     sync::Arc,
 };
@@ -74,33 +74,94 @@ fn collect_addresses(port: u16) -> Vec<HostAddress> {
     let mut seen = HashSet::new();
     seen.insert(Ipv4Addr::new(127, 0, 0, 1));
 
-    if let Ok(hostname) = std::env::var("COMPUTERNAME") {
-        let query = format!("{}:{}", hostname.trim(), port);
-        if let Ok(addrs) = query.to_socket_addrs() {
-            let mut extras: Vec<(u8, String, Ipv4Addr)> = Vec::new();
-            for addr in addrs {
-                if let IpAddr::V4(v4) = addr.ip() {
-                    if !seen.insert(v4) {
-                        continue;
+    #[cfg(target_os = "windows")]
+    {
+        use std::net::{IpAddr, ToSocketAddrs};
+        if let Ok(hostname) = std::env::var("COMPUTERNAME") {
+            let query = format!("{}:{}", hostname.trim(), port);
+            if let Ok(addrs) = query.to_socket_addrs() {
+                let mut extras: Vec<(u8, String, Ipv4Addr)> = Vec::new();
+                for addr in addrs {
+                    if let IpAddr::V4(v4) = addr.ip() {
+                        if !seen.insert(v4) {
+                            continue;
+                        }
+                        if let Some(label) = classify_ipv4(v4) {
+                            let prio = match label {
+                                "Tailscale / VPN" => 0,
+                                "Radmin VPN" => 1,
+                                "LAN" => 2,
+                                _ => 3,
+                            };
+                            extras.push((prio, label.to_string(), v4));
+                        }
                     }
-                    if let Some(label) = classify_ipv4(v4) {
-                        let prio = match label {
-                            "Tailscale / VPN" => 0,
-                            "Radmin VPN" => 1,
-                            "LAN" => 2,
-                            _ => 3,
-                        };
-                        extras.push((prio, label.to_string(), v4));
+                }
+                extras.sort_by_key(|(prio, _, ip)| (*prio, ip.octets()));
+                for (_, label, ip) in extras {
+                    out.push(HostAddress {
+                        label,
+                        url: format!("http://{}:{}", ip, port),
+                    });
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let mut extras: Vec<(u8, String, Ipv4Addr)> = Vec::new();
+        if let Ok(output) = std::process::Command::new("ip")
+            .args(["-4", "-o", "addr", "show", "scope", "global"])
+            .output()
+        {
+            if output.status.success() {
+                let text = String::from_utf8_lossy(&output.stdout);
+                for line in text.lines() {
+                    let parts: Vec<&str> = line.split_whitespace().collect();
+                    if let Some(pos) = parts.iter().position(|p| *p == "inet") {
+                        if let Some(cidr) = parts.get(pos + 1) {
+                            if let Some(ip_str) = cidr.split('/').next() {
+                                if let Ok(v4) = ip_str.parse::<Ipv4Addr>() {
+                                    if !seen.insert(v4) {
+                                        continue;
+                                    }
+                                    if let Some(label) = classify_ipv4(v4) {
+                                        let prio = match label {
+                                            "Tailscale / VPN" => 0,
+                                            "Radmin VPN" => 1,
+                                            "LAN" => 2,
+                                            _ => 3,
+                                        };
+                                        extras.push((prio, label.to_string(), v4));
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-            extras.sort_by_key(|(prio, _, ip)| (*prio, ip.octets()));
-            for (_, label, ip) in extras {
-                out.push(HostAddress {
-                    label,
-                    url: format!("http://{}:{}", ip, port),
-                });
+        }
+        if extras.is_empty() {
+            if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+                if sock.connect("1.1.1.1:80").is_ok() {
+                    if let Ok(SocketAddr::V4(local)) = sock.local_addr() {
+                        let v4 = *local.ip();
+                        if seen.insert(v4) {
+                            if let Some(label) = classify_ipv4(v4) {
+                                extras.push((2, label.to_string(), v4));
+                            }
+                        }
+                    }
+                }
             }
+        }
+        extras.sort_by_key(|(prio, _, ip)| (*prio, ip.octets()));
+        for (_, label, ip) in extras {
+            out.push(HostAddress {
+                label,
+                url: format!("http://{}:{}", ip, port),
+            });
         }
     }
 
@@ -235,7 +296,25 @@ pub fn open_local_host_data_dir(app: AppHandle) -> Result<(), String> {
             .spawn()
             .map_err(|e| e.to_string())?;
     }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&data_dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
     Ok(())
+}
+
+pub async fn shutdown_local_host(app: &AppHandle) {
+    let state = app.state::<LocalHostState>();
+    let running = {
+        let mut guard = state.0.lock().await;
+        guard.take()
+    };
+    if let Some(r) = running {
+        r.handle.stop().await;
+    }
 }
 
 pub fn shutdown_local_host_blocking(app: &AppHandle) {

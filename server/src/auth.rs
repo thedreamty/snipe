@@ -19,8 +19,9 @@ use crate::{
     db::generate_invite_code,
     models::{
         AdminSettingsResponse, AdminUpdateSettingsRequest, AdminUpdateUserRequest,
-        BlockUserRequest, InviteRow, LoginRequest, RegisterRequest, SetBlocksRequest,
-        SetDndRequest, UserRow, WsEvent,
+        BlockUserRequest, ChangePasswordRequest, InviteRow, LoginRequest, RegisterRequest,
+        SetBlocksRequest, SetDeviceMuteReq, SetDndRequest, UpdateProfileRequest, UserRow,
+        WsEvent,
     },
     security::{extract_client_ip, sanitize_text},
     AppState,
@@ -445,6 +446,124 @@ pub async fn me(State(state): State<AppState>, headers: HeaderMap) -> impl IntoR
 
     let online = state.hub.is_online(&user.id).await;
     (StatusCode::OK, Json(json!({ "user": user.to_public(Some(online)) })))
+}
+
+pub async fn update_me(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<UpdateProfileRequest>,
+) -> impl IntoResponse {
+    let (_token, mut user) = match require_auth(&state, &headers).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+
+    if !state
+        .limiter
+        .check(&format!("profile:{}", user.id), 10, Duration::from_secs(60))
+    {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "Too many attempts. Please wait a minute." })),
+        );
+    }
+
+    let display_name = sanitize_text(&req.display_name, 32);
+    if display_name.chars().count() < 2 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Display name must be 2-32 characters" })),
+        );
+    }
+
+    if sqlx::query("UPDATE users SET display_name = ? WHERE id = ?")
+        .bind(&display_name)
+        .bind(&user.id)
+        .execute(&state.db)
+        .await
+        .is_err()
+    {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "Failed to update profile" })),
+        );
+    }
+
+    user.display_name = display_name;
+    state.hub.broadcast_global(&WsEvent::UsersUpdated).await;
+    let online = state.hub.is_online(&user.id).await;
+    (
+        StatusCode::OK,
+        Json(json!({ "user": user.to_public(Some(online)) })),
+    )
+}
+
+pub async fn change_password(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<ChangePasswordRequest>,
+) -> impl IntoResponse {
+    let (token, user) = match require_auth(&state, &headers).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+
+    if !state
+        .limiter
+        .check(&format!("pwchange:{}", user.id), 5, Duration::from_secs(300))
+    {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "Too many password change attempts. Try again later." })),
+        );
+    }
+
+    if !verify_password(&req.current_password, &user.password_hash) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "Current password is incorrect" })),
+        );
+    }
+
+    if req.new_password.len() < 8 || req.new_password.len() > 128 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Password must be 8-128 characters" })),
+        );
+    }
+
+    let new_hash = match hash_password(&req.new_password) {
+        Ok(h) => h,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "Failed to hash password" })),
+            )
+        }
+    };
+
+    if sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+        .bind(&new_hash)
+        .bind(&user.id)
+        .execute(&state.db)
+        .await
+        .is_err()
+    {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "Failed to update password" })),
+        );
+    }
+
+    let token_hash = hash_session_token(&token);
+    let _ = sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token != ? AND token != ?")
+        .bind(&user.id)
+        .bind(&token_hash)
+        .bind(&token)
+        .execute(&state.db)
+        .await;
+
+    (StatusCode::OK, Json(json!({ "ok": true })))
 }
 
 pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
@@ -903,6 +1022,41 @@ pub async fn set_my_dnd(
 
     state.hub.set_dnd(&user.id, req.dnd).await;
     (StatusCode::OK, Json(json!({ "dnd": req.dnd })))
+}
+
+pub async fn get_my_devices(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let (_token, user) = match require_auth(&state, &headers).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let devices = state.hub.list_user_devices(&user.id).await;
+    (StatusCode::OK, Json(json!({ "devices": devices })))
+}
+
+pub async fn set_my_device_mute(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<SetDeviceMuteReq>,
+) -> impl IntoResponse {
+    let (_token, user) = match require_auth(&state, &headers).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let device_id = req.device_id.trim();
+    if device_id.is_empty() || device_id.len() > 64 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Invalid device_id" })),
+        );
+    }
+    let devices = state
+        .hub
+        .set_device_muted(&user.id, device_id, req.muted)
+        .await;
+    (StatusCode::OK, Json(json!({ "devices": devices })))
 }
 
 async fn fetch_blocked_ids(pool: &SqlitePool, user_id: &str) -> Vec<String> {

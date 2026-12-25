@@ -256,11 +256,29 @@ pub struct SetBlocksRequest {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct ConnectedDevice {
+    pub device_id: String,
+    pub name: String,
+    pub platform: String,
+    pub can_receive: bool,
+    pub muted: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SetDeviceMuteReq {
+    pub device_id: String,
+    pub muted: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum WsEvent {
     Presence {
         online_user_ids: Vec<String>,
         dnd_user_ids: Vec<String>,
+    },
+    DevicesUpdated {
+        devices: Vec<ConnectedDevice>,
     },
     Snipe {
         delivery: DeliveryPublic,
@@ -358,4 +376,15 @@ pub struct ImportUrlRequest {
     pub tags: Option<String>,
     #[serde(default)]
     pub normalize_audio: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateProfileRequest {
+    pub display_name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChangePasswordRequest {
+    pub current_password: String,
+    pub new_password: String,
 }

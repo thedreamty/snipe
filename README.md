@@ -11,7 +11,7 @@
     <a href="LICENSE">
       <img src="https://img.shields.io/badge/license-MIT-22C55E?style=for-the-badge&labelColor=0F172A&logo=opensourceinitiative&logoColor=white" alt="License: MIT" />
     </a>
-    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20PWA-0078D6?style=for-the-badge&labelColor=0F172A&logo=windows11&logoColor=white" alt="Platform: Windows | PWA" />
+    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Android-0078D6?style=for-the-badge&labelColor=0F172A&logo=windows11&logoColor=white" alt="Platform: Windows | Linux | Android" />
     <img src="https://img.shields.io/badge/backend-Rust%20%2B%20Axum-EA580C?style=for-the-badge&labelColor=0F172A&logo=rust&logoColor=white" alt="Rust + Axum" />
     <img src="https://img.shields.io/badge/desktop-Tauri%20v2-06B6D4?style=for-the-badge&labelColor=0F172A&logo=tauri&logoColor=white" alt="Tauri v2" />
     <img src="https://img.shields.io/badge/frontend-React%2019-0EA5E9?style=for-the-badge&labelColor=0F172A&logo=react&logoColor=white" alt="React 19" />
@@ -45,20 +45,33 @@
 ### Основные возможности
 
 - **Свой сервер где угодно** — встроенный хост прямо в `snipe.exe` на Windows (LAN, Radmin VPN, Tailscale) или обычный Linux VPS.
-- **Оверлей поверх игр** — не перехватывает фокус и клики, позволяет выбрать монитор, позицию, масштаб, прозрачность, громкость и лимит очереди.
+- **Оверлей поверх игр** — не перехватывает фокус и клики, позволяет выбрать монитор, 7 позиций или случайное место на экране, масштаб, прозрачность, громкость и лимит очереди.
 - **Свой плеер в предпросмотре** — полный просмотр по клику с перемоткой, повтором, громкостью, полным экраном и эквалайзером для аудио.
-- **Режим «Не беспокоить»** — по таймеру (15 мин, 1 ч, 3 ч) из шапки и трея, плюс Авто-DND для выбранных игр и программ.
+- **Отключение по устройствам** — выключайте мемы только на текущем устройстве, на выбранных или сразу на всех с таймером (15 мин, 1 ч, 3 ч) из шапки и трея, плюс авто-пауза для выбранных игр и программ.
 - **Удобная библиотека** — сортировка, фильтрация по `#тегам`, кнопка случайного мема, избранное, коллекции с умными обложками и редактированием.
 - **Загрузка и импорт** — drag-and-drop, `Ctrl+V`, обрезка видео, выравнивание громкости (`ffmpeg`) и импорт Shorts/TikTok/Reels (`yt-dlp`).
-- **Профили, сквады и админка** — быстрое переключение серверов, сквады по приглашениям, приватность по друзьям, управление юзерами, инвайтами и общим лимитом диска.
-- **Веб-версия и автообновления** — работает в браузере и на телефоне (PWA), десктоп-версия сама проверяет и ставит обновления с GitHub.
+- **Профили, сквады и админка** — быстрое переключение серверов, смена ника и пароля, сквады по приглашениям, приватность по друзьям, управление юзерами, инвайтами и общим лимитом диска.
+- **Android, Linux и автообновления** — нативное приложение для Android с фоновым оверлеем, AppImage/DEB для Linux, веб-версия и встроенные обновления с GitHub.
 
-### Установка (Windows)
+### Установка (Windows, Linux и Android)
 
-Скачайте актуальный релиз на странице **[GitHub Releases](https://github.com/thedreamty/snipe/releases/latest)**:
+**Windows** — скачайте релиз на **[GitHub Releases](https://github.com/thedreamty/snipe/releases/latest)**:
 
-- **Установщик (`SNIPE_1.2.0_x64-setup.exe`)** — обычная установка с ярлыком в меню «Пуск» и чистым удалением.
+- **Установщик (`SNIPE_1.3.0_x64-setup.exe`)** — обычная установка с ярлыком в меню «Пуск» и чистым удалением.
 - **Portable (`snipe.exe`)** — один автономный файл без установки (внутри уже встроен локальный сервер). Поддерживает автообновление прямо из **Настройки → Приложение → Обновления**.
+
+**Linux (x86_64)** — установка одной командой без `sudo` (автоматически ставит AppImage, ярлык, иконку и обновляется прямо внутри приложения):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/thedreamty/snipe/main/scripts/install-client.sh | bash
+```
+
+Также на странице релизов доступны `.AppImage` и `.deb` (для Debian/Ubuntu). Удаление без потери настроек: добавьте `-s -- --uninstall`.
+
+**Android (arm64)** — скачайте **`SNIPE_1.3.0_android-arm64.apk`** со страницы **[GitHub Releases](https://github.com/thedreamty/snipe/releases/latest)**:
+
+- Мобильный интерфейс, фоновая служба оверлея поверх других приложений (работает даже если SNIPE закрыт), вертикальный редактор позиций, случайная позиция и встроенные обновления APK.
+- При первом открытии зайдите в **Настройки → Оверлей** и выдайте разрешения (показ поверх приложений, уведомления службы и без ограничений батареи).
 
 При первом запуске можно либо ввести адрес существующего сервера (например, `https://snipe.example.com` или `http://26.x.x.x:8090`), либо нажать **«Свой хост на этом ПК»** и запустить собственный сервер в один клик.
 
@@ -68,15 +81,20 @@
 
 - `Ctrl + Alt + X` — пропустить / закрыть текущий мем
 - `Ctrl + Alt + Backspace` — остановить всё и очистить очередь
-- `Ctrl + Alt + D` — включить / выключить «Не беспокоить»
+- `Ctrl + Alt + D` — включить / выключить приём мемов
 - `Ctrl + Alt + S` — показать / скрыть главное окно
 - `Ctrl + V` *(в приложении)* — вставить медиа из буфера для загрузки
 - `Ctrl + R` / `F5` *(в приложении)* — плавное обновление списка мемов
 
 ### Свой сервер на VPS
 
-Пошаговая инструкция (зависимости, защищённый `systemd`, **Caddy** и **Nginx**, `ffmpeg` / `yt-dlp`, бэкапы, обновление):
-**[docs/SERVER_SETUP.md](docs/SERVER_SETUP.md)**
+Установка одной командой (интерактивный скрипт спросит домен, прокси, порт и лимиты):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/thedreamty/snipe/main/scripts/install-server.sh | sudo bash
+```
+
+Пошаговая ручная инструкция: **[docs/SERVER_SETUP.md](docs/SERVER_SETUP.md)**
 
 </details>
 
@@ -95,13 +113,13 @@ No algorithms, no public feeds, no subscriptions. Everything stays on your own m
 | Feature | Description |
 | :--- | :--- |
 | **Built-in Self-Host & VPS** | Run a private server right inside `snipe.exe` on Windows (LAN, Radmin VPN, Tailscale) or host 24/7 on a Linux VPS. |
-| **Live Overlay Over Games** | Never steals focus or blocks clicks. Choose target monitor, corner, scale, opacity, volume, queue limit, and global hotkeys. |
+| **Live Overlay Over Games** | Never steals focus or blocks clicks. Choose target monitor, 7 fixed zones or random screen position, scale, opacity, volume, queue limit, and global hotkeys. |
 | **Built-in Preview Player** | Full preview on click with a custom video/audio player (seek, loop, volume, fullscreen, equalizer, and keyboard shortcuts). |
-| **Timed DND & Auto-DND** | Pause memes for 15m, 1h, 3h, or until turned off from header or tray, plus automatic silence while selected apps/games run. |
+| **Per-Device & Timed Mute** | Mute memes on just this device, selected devices, or all devices at once (15m, 1h, 3h, or until off), plus auto-mute while selected games/apps run. |
 | **Sorting, Tags & Collections** | Sort by newest/popular/largest/A–Z, filter by clickable `#tags`, fire random memes, and organize adaptive editable collections. |
 | **Upload, Trim & URL Import** | Drag-and-drop or `Ctrl+V` upload with video trimming, optional loudness leveling (`ffmpeg`), and Shorts/TikTok/Reels import (`yt-dlp`). |
-| **Profiles, Squads & Admin** | Switch servers in one click, invite-only squads, per-friend privacy toggles, and admin controls for users, invites, and storage limit. |
-| **Web/Mobile PWA & Updates** | Works in any browser (with Android Share support) and checks/installs desktop releases automatically from GitHub. |
+| **Profiles, Squads & Admin** | Switch servers in one click, change nickname & password, invite-only squads, per-friend privacy toggles, and admin controls for users, invites, and storage limit. |
+| **Android, Linux & Updates** | Native Android APK with background overlays, Linux AppImage/`.deb`, web PWA, and built-in updates from GitHub with live progress. |
 
 ---
 
@@ -137,7 +155,7 @@ No algorithms, no public feeds, no subscriptions. Everything stays on your own m
 
 Grab the latest build from **[GitHub Releases](https://github.com/thedreamty/snipe/releases/latest)**:
 
-- **Installer (`SNIPE_1.2.0_x64-setup.exe`)** — standard Windows installer with Start Menu shortcut and clean uninstall.
+- **Installer (`SNIPE_1.3.0_x64-setup.exe`)** — standard Windows installer with Start Menu shortcut and clean uninstall.
 - **Portable (`snipe.exe`)** — single standalone executable with no installation required and the full SNIPE server embedded inside. Supports one-click in-app self-updates (`Settings → App → Updates`).
 
 > [!NOTE]
@@ -151,6 +169,31 @@ Grab the latest build from **[GitHub Releases](https://github.com/thedreamty/sni
 
 > [!TIP]
 > There is **no default public server** baked into official builds. You control which server you connect to.
+
+---
+
+### Linux Desktop Client (x86_64)
+
+Install with one command (no `sudo` required — sets up the AppImage, launcher shortcut, icon, and in-app self-updates):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/thedreamty/snipe/main/scripts/install-client.sh | bash
+```
+
+Prebuilt `.AppImage` and `.deb` (Debian/Ubuntu) packages are also available on **[GitHub Releases](https://github.com/thedreamty/snipe/releases/latest)**. To uninstall while keeping your saved settings:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/thedreamty/snipe/main/scripts/install-client.sh | bash -s -- --uninstall
+```
+
+---
+
+### Android App (arm64)
+
+Download **`SNIPE_1.3.0_android-arm64.apk`** from **[GitHub Releases](https://github.com/thedreamty/snipe/releases/latest)**:
+
+- Mobile-first interface with bottom navigation, portrait 7-zone / random position editor, and built-in APK updater.
+- Real background overlay service over games and other apps (survives closing SNIPE or rebooting). Open **Settings → Overlay** once to grant overlay, notification, and unrestricted battery permissions.
 
 ---
 
@@ -171,7 +214,7 @@ All desktop hotkeys are global (work inside games) and fully rebindable in **Set
 | :--- | :--- |
 | `Ctrl + Alt + X` | Skip / close current meme |
 | `Ctrl + Alt + Backspace` | Stop all &amp; clear the queue |
-| `Ctrl + Alt + D` | Toggle Do Not Disturb (DND) |
+| `Ctrl + Alt + D` | Toggle mute memes |
 | `Ctrl + Alt + S` | Show / hide main window |
 | `Ctrl + V` *(in app)* | Paste image / video / audio from clipboard to upload |
 | `Ctrl + R` / `F5` *(in app)* | Smoothly refresh vault &amp; reconnect WebSocket |
@@ -183,7 +226,7 @@ All desktop hotkeys are global (work inside games) and fully rebindable in **Set
 You have two ways to host SNIPE for your friends:
 
 1. **Right inside `snipe.exe` on Windows (No VPS)** — Click **Host on this PC** on the login screen (or **Settings → App → Self-Host**), press **Start server**, and share your LAN / Radmin VPN / Tailscale URL. Works over numeric IP in both desktop and browser clients.
-2. **Linux VPS (24/7 with HTTPS &amp; PWA)** — Full copy-paste guide (dependencies, hardened `systemd` unit, **Caddy** &amp; **Nginx** configs, `ffmpeg` / `yt-dlp`, backups, updates):
+2. **Linux VPS (24/7 with HTTPS &amp; PWA)** — Run the interactive installer (`curl -fsSL https://raw.githubusercontent.com/thedreamty/snipe/main/scripts/install-server.sh | sudo bash`) or follow the manual guide:
    **[docs/SERVER_SETUP.md](docs/SERVER_SETUP.md)**
 
 ---
@@ -192,13 +235,15 @@ You have two ways to host SNIPE for your friends:
 
 ```text
 snipe/
-├── server/              # Rust library + binary (Axum 0.8 + Tokio + SQLx/SQLite WAL + Argon2 + BLAKE3)
-├── web/                 # Shared React 19 + TypeScript + Vite + Tailwind v4 frontend (PWA + desktop UI)
-├── desktop/src-tauri/   # Tauri v2 Windows client (overlay, hotkeys, tray, embedded server, updater)
+├── server/                   # Rust library + binary (Axum 0.8 + Tokio + SQLx/SQLite WAL + Argon2 + BLAKE3)
+├── web/                      # Shared React 19 + TypeScript + Vite + Tailwind v4 frontend (PWA + desktop/mobile UI)
+├── desktop/src-tauri/        # Tauri v2 Windows/Linux/Android client (overlay, hotkeys, tray, embedded server, updater)
+├── desktop/android-overlay/  # Native Android Kotlin overlay service, bridge, boot receiver, and adaptive icons
+├── scripts/                  # Client/server installers and Android overlay patch script
 └── docs/
-    ├── SERVER_SETUP.md  # Complete self-hosting guide (VPS + Windows PC)
-    ├── RELEASE_NOTES.md # Curated bilingual release notes
-    └── screenshots/     # Clean demo screenshots
+    ├── SERVER_SETUP.md       # Complete self-hosting guide (VPS + Windows PC)
+    ├── RELEASE_NOTES.md      # Curated bilingual release notes
+    └── screenshots/          # Clean demo screenshots
 ```
 
 ---
@@ -239,7 +284,7 @@ npx @tauri-apps/cli@2 build --bundles nsis
 
 Outputs:
 - Portable (with embedded server): `desktop/src-tauri/target/release/snipe.exe`
-- Installer: `desktop/src-tauri/target/release/bundle/nsis/SNIPE_1.2.0_x64-setup.exe`
+- Installer: `desktop/src-tauri/target/release/bundle/nsis/SNIPE_1.3.0_x64-setup.exe`
 
 ---
 

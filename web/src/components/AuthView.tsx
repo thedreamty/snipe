@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, ArrowRight, Server, Shield, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Eye, EyeOff, Server, Shield, Trash2, X } from 'lucide-react';
 import { SnipeLogo } from './SnipeLogo';
 import { TitleBar } from './TitleBar';
 import { LocalHostPanel } from './LocalHostPanel';
-import { apiFetch, getServerUrl, isTauri, setServerUrl, setToken } from '../lib/platform';
+import { apiFetch, getServerUrl, isDesktopApp, isTauri, setServerUrl, setToken } from '../lib/platform';
 import type { I18nDict } from '../lib/i18n';
 import type { ServerProfile, User } from '../types';
 
@@ -40,6 +40,7 @@ export function AuthView({
   const [username, setUsername] = useState(prefill?.username ?? '');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [inviteCode, setInviteCode] = useState(prefill?.inviteCode ?? '');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -130,9 +131,9 @@ export function AuthView({
   }
 
   return (
-    <div className="min-h-screen bg-black text-[#EDEDED] flex flex-col">
+    <div className="min-h-screen bg-black text-[#EDEDED] flex flex-col safe-top safe-bottom">
       <TitleBar />
-      <div className="flex-1 flex flex-col items-center justify-center p-5">
+      <div className="flex-1 flex flex-col items-center justify-center p-4 sm:p-5">
         <div className="w-full max-w-[420px]">
           <div className="flex items-center justify-between mb-7">
             <div className="flex items-center gap-3">
@@ -161,7 +162,7 @@ export function AuthView({
             </button>
           </div>
 
-          <div className="bg-[#0A0A0A] border border-[#262626] rounded-xl p-7">
+          <div className="bg-[#0A0A0A] border border-[#262626] rounded-xl p-5 sm:p-7">
             {needsSetup && (
               <div className="mb-5 p-3.5 rounded-lg bg-black border border-[#3A3A3A] flex items-start gap-3">
                 <Shield className="w-4 h-4 text-white shrink-0 mt-0.5" strokeWidth={2.2} />
@@ -180,6 +181,7 @@ export function AuthView({
                 onClick={() => {
                   manualModeRef.current = true;
                   setMode('login');
+                  setShowPassword(false);
                   setError(null);
                 }}
                 className={`h-9 text-[13px] font-medium rounded-md transition-all duration-75 ${
@@ -195,6 +197,7 @@ export function AuthView({
                 onClick={() => {
                   manualModeRef.current = true;
                   setMode('register');
+                  setShowPassword(false);
                   setError(null);
                 }}
                 className={`h-9 text-[13px] font-medium rounded-md transition-all duration-75 ${
@@ -258,15 +261,30 @@ export function AuthView({
                 <label className="block text-[12px] uppercase tracking-wider text-[#888888] mb-2 font-mono-ui">
                   {t.password}
                 </label>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                  className="w-full h-11 px-4 bg-black border border-[#262626] focus:border-[#666666] rounded-lg text-[14px] text-white outline-none transition-colors duration-75"
-                  required
-                />
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                    className="w-full h-11 pl-4 pr-11 bg-black border border-[#262626] focus:border-[#666666] rounded-lg text-[14px] text-white outline-none transition-colors duration-75"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? t.hidePassword : t.showPassword}
+                    title={showPassword ? t.hidePassword : t.showPassword}
+                    className="absolute right-0 top-0 h-11 w-11 flex items-center justify-center text-[#777777] hover:text-white transition-colors duration-75"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="w-4 h-4" strokeWidth={2.2} />
+                    ) : (
+                      <Eye className="w-4 h-4" strokeWidth={2.2} />
+                    )}
+                  </button>
+                </div>
                 {mode === 'register' && (
                   <div className="text-[11px] text-[#666666] mt-1">{t.passwordMinHint}</div>
                 )}
@@ -305,7 +323,7 @@ export function AuthView({
             </form>
           </div>
 
-          {isTauri() && (
+          {isDesktopApp() && (
             <button
               type="button"
               onClick={() => setHostModalOpen(true)}
