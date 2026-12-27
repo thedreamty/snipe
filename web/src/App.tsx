@@ -582,7 +582,7 @@ function MainApp() {
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab | undefined>(undefined);
   const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
-  const [appVersion, setAppVersion] = useState('1.3.0');
+  const [appVersion, setAppVersion] = useState('1.3.1');
 
   useEffect(() => {
     getDeviceInfo()
@@ -971,7 +971,7 @@ function MainApp() {
     if (!authReady) return;
     let cancelled = false;
     (async () => {
-      const ver = isTauri() ? await getDesktopVersion().catch(() => '1.3.0') : '1.3.0';
+      const ver = isTauri() ? await getDesktopVersion().catch(() => '1.3.1') : '1.3.1';
       if (cancelled) return;
       setAppVersion(ver);
       const lastSeen = getLastSeenVersion();

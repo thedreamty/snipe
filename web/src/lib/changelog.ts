@@ -23,78 +23,30 @@ export interface ChangelogBundle {
 export const LATEST_CHANGELOG: ChangelogBundle = {
   ru: [
     {
-      icon: 'sparkles',
-      title: 'Приложение для Android',
+      icon: 'sliders',
+      title: 'Исправлена обрезка видео',
       description:
-        'Мобильный интерфейс, фоновый оверлей поверх других приложений и встроенные обновления.',
-    },
-    {
-      icon: 'server',
-      title: 'Нативный клиент для Linux',
-      description:
-        'Готовый AppImage, установка одной командой и работа оверлея поверх окон.',
-    },
-    {
-      icon: 'bell',
-      title: 'Отключение по устройствам',
-      description:
-        'Выключайте мемы только на этом устройстве, на выбранных или сразу на всех с таймерами.',
+        'Ползунки обрезки теперь удобно тянуть с краёв и на телефоне, клик по ползунку не сбивает время, а сервер надёжно режет видео без зависаний и не загружает полный ролик при ошибке.',
     },
     {
       icon: 'layers',
-      title: 'Случайное место на экране',
+      title: 'Более быстрый и точный ffmpeg',
       description:
-        'Новая опция случайного появления мемов и 7 фиксированных зон (включая верх и низ по центру).',
-    },
-    {
-      icon: 'users',
-      title: 'Профиль и безопасность',
-      description:
-        'Смена ника и пароля в настройках, кнопка показа пароля и запуск с системой в свёрнутом виде.',
-    },
-    {
-      icon: 'radio',
-      title: 'Автообновления и сохранение настроек',
-      description:
-        'Живой прогресс-бар установки обновлений и надёжное сохранение всех настроек между версиями.',
+        'Оптимизирован перекодер для коротких клипов и быстрый stream-copy для длинных, добавлена поддержка видео без звуковой дорожки и понятные сообщения об ошибках.',
     },
   ],
   en: [
     {
-      icon: 'sparkles',
-      title: 'Android app',
+      icon: 'sliders',
+      title: 'Fixed video trimming',
       description:
-        'Mobile-first UI, background overlay service over other apps, and built-in updates.',
-    },
-    {
-      icon: 'server',
-      title: 'Native Linux client',
-      description:
-        'Prebuilt AppImage, one-line installer, and proper always-on-top overlay support.',
-    },
-    {
-      icon: 'bell',
-      title: 'Per-device mute control',
-      description:
-        'Mute memes on just this device, selected devices, or all devices at once with timers.',
+        'Edge handles are no longer clipped and are easy to drag on touch screens, releasing a handle no longer seeks accidentally, and the server reliably trims videos instead of silently uploading the full clip.',
     },
     {
       icon: 'layers',
-      title: 'Random screen position',
+      title: 'Faster & more reliable ffmpeg',
       description:
-        'Optional random meme placement plus 7 fixed zones including top-center and bottom-center.',
-    },
-    {
-      icon: 'users',
-      title: 'Profile & startup options',
-      description:
-        'Change display name and password in settings, password visibility toggle, and start minimized to tray.',
-    },
-    {
-      icon: 'radio',
-      title: 'Updates & durable settings',
-      description:
-        'Live step-by-step update progress bar and persistent settings saved safely across updates.',
+        'Optimized encoding for short clips, fast stream-copy for longer cuts, silent-video fallback when loudness leveling is enabled, and clear error reporting.',
     },
   ],
 };

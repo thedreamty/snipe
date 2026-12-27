@@ -2,6 +2,7 @@ use std::{
     collections::HashSet,
     net::IpAddr,
     path::PathBuf,
+    process::Stdio,
     sync::atomic::Ordering,
     time::Duration,
 };
@@ -143,7 +144,9 @@ async fn try_generate_thumbnail(video_path: &PathBuf, thumb_path: &PathBuf) -> b
         let result = tokio::time::timeout(
             Duration::from_secs(15),
             Command::new("ffmpeg")
+                .stdin(Stdio::null())
                 .args([
+                    "-nostdin",
                     "-hide_banner",
                     "-loglevel",
                     "error",
@@ -174,6 +177,33 @@ async fn try_generate_thumbnail(video_path: &PathBuf, thumb_path: &PathBuf) -> b
     false
 }
 
+async fn run_ffmpeg(args: &[&str], timeout_secs: u64) -> Result<(), String> {
+    let output = tokio::time::timeout(
+        Duration::from_secs(timeout_secs),
+        Command::new("ffmpeg")
+            .stdin(Stdio::null())
+            .args(args)
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await;
+
+    match output {
+        Ok(Ok(out)) if out.status.success() => Ok(()),
+        Ok(Ok(out)) => {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let detail = if stderr.is_empty() {
+                format!("exit status {}", out.status)
+            } else {
+                stderr.chars().take(240).collect()
+            };
+            Err(detail)
+        }
+        Ok(Err(e)) => Err(format!("Failed to start ffmpeg: {}", e)),
+        Err(_) => Err(format!("ffmpeg timed out after {}s", timeout_secs)),
+    }
+}
+
 async fn try_trim_video(
     state: &AppState,
     bytes: &[u8],
@@ -181,70 +211,193 @@ async fn try_trim_video(
     start: f64,
     end: f64,
     normalize_audio: bool,
-) -> Option<Vec<u8>> {
+) -> Result<(Vec<u8>, &'static str), String> {
     let tmp_dir = state
         .media_dir
         .parent()
         .unwrap_or(&state.media_dir)
         .join("tmp");
-    if tokio::fs::create_dir_all(&tmp_dir).await.is_err() {
-        return None;
-    }
+    tokio::fs::create_dir_all(&tmp_dir)
+        .await
+        .map_err(|e| format!("Failed to prepare temp directory: {}", e))?;
 
     let id = Uuid::new_v4().to_string();
     let in_path = tmp_dir.join(format!("{}.in.{}", id, ext));
-    let out_path = tmp_dir.join(format!("{}.out.mp4", id));
+    let out_mp4 = tmp_dir.join(format!("{}.out.mp4", id));
+    let copy_ext: &'static str = if ext == "webm" { "webm" } else { "mp4" };
+    let out_copy = tmp_dir.join(format!("{}.copy.{}", id, copy_ext));
 
-    if tokio::fs::write(&in_path, bytes).await.is_err() {
-        return None;
+    if let Err(e) = tokio::fs::write(&in_path, bytes).await {
+        let _ = tokio::fs::remove_file(&in_path).await;
+        return Err(format!("Failed to write temp video: {}", e));
     }
 
-    let start_s = format!("{:.3}", start.max(0.0));
-    let end_s = format!("{:.3}", end);
+    let safe_start = start.max(0.0);
+    let clip_dur = (end - safe_start).max(0.3);
+    let start_s = format!("{:.3}", safe_start);
+    let dur_s = format!("{:.3}", clip_dur);
     let in_s = in_path.to_string_lossy().to_string();
-    let out_s = out_path.to_string_lossy().to_string();
+    let out_mp4_s = out_mp4.to_string_lossy().to_string();
+    let out_copy_s = out_copy.to_string_lossy().to_string();
 
-    let mut args = vec![
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-y",
-        "-ss",
-        &start_s,
-        "-to",
-        &end_s,
-        "-i",
-        &in_s,
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "23",
-    ];
-    if normalize_audio {
-        args.extend(["-af", "loudnorm=I=-16:TP=-1.5:LRA=11"]);
-    }
-    args.extend(["-c:a", "aac", "-movflags", "+faststart", &out_s]);
-
-    let status = tokio::time::timeout(
-        Duration::from_secs(60),
-        Command::new("ffmpeg")
-            .args(&args)
-            .kill_on_drop(true)
-            .status(),
-    )
-    .await;
-
-    let result = match status {
-        Ok(Ok(st)) if st.success() => tokio::fs::read(&out_path).await.ok(),
-        _ => None,
+    let run_reencode = |with_loudnorm: bool| {
+        let mut args = vec![
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-ss",
+            &start_s,
+            "-i",
+            &in_s,
+            "-t",
+            &dur_s,
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            "-vf",
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "25",
+            "-maxrate",
+            "2500k",
+            "-bufsize",
+            "5000k",
+        ];
+        if with_loudnorm {
+            args.extend(["-af", "loudnorm=I=-16:TP=-1.5:LRA=11"]);
+        }
+        args.extend([
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-movflags",
+            "+faststart",
+            &out_mp4_s,
+        ]);
+        args
     };
 
-    let _ = tokio::fs::remove_file(&in_path).await;
-    let _ = tokio::fs::remove_file(&out_path).await;
+    let run_copy = || {
+        let mut args = vec![
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-ss",
+            &start_s,
+            "-i",
+            &in_s,
+            "-t",
+            &dur_s,
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            "-c",
+            "copy",
+            "-avoid_negative_ts",
+            "make_zero",
+        ];
+        if copy_ext == "mp4" {
+            args.extend(["-movflags", "+faststart"]);
+        }
+        args.push(&out_copy_s);
+        args
+    };
 
-    result.filter(|b| !b.is_empty() && b.len() <= state.max_upload_bytes)
+    let mut last_err: Option<String> = None;
+    let mut final_res: Option<(Vec<u8>, &'static str)> = None;
+
+    let prefer_reencode = clip_dur <= 25.0 || normalize_audio;
+    if prefer_reencode {
+        let args = run_reencode(normalize_audio);
+        let mut reencode_res = run_ffmpeg(&args, 120).await;
+        if reencode_res.is_err() && normalize_audio {
+            tracing::warn!(
+                "Trim with loudnorm failed ({:?}); retrying without loudnorm",
+                reencode_res.as_ref().err()
+            );
+            let retry_args = run_reencode(false);
+            reencode_res = run_ffmpeg(&retry_args, 120).await;
+        }
+        match reencode_res {
+            Ok(()) => match tokio::fs::read(&out_mp4).await {
+                Ok(data) if !data.is_empty() && data.len() <= state.max_upload_bytes => {
+                    final_res = Some((data, "mp4"));
+                }
+                Ok(data) if data.is_empty() => {
+                    last_err = Some("Trimmed video output is empty".to_string());
+                }
+                Ok(_) => {
+                    last_err = Some(format!(
+                        "Trimmed video exceeds limit of {} MB",
+                        state.max_upload_bytes / (1024 * 1024)
+                    ));
+                }
+                Err(e) => {
+                    last_err = Some(format!("Failed to read trimmed video: {}", e));
+                }
+            },
+            Err(e) => {
+                tracing::warn!("Video trim re-encode failed: {}", e);
+                last_err = Some(e);
+            }
+        }
+    }
+
+    if final_res.is_none() {
+        let copy_args = run_copy();
+        match run_ffmpeg(&copy_args, 30).await {
+            Ok(()) => match tokio::fs::read(&out_copy).await {
+                Ok(data) if !data.is_empty() && data.len() <= state.max_upload_bytes => {
+                    final_res = Some((data, copy_ext));
+                }
+                Ok(data) if data.is_empty() => {
+                    last_err = Some("Trimmed video output is empty".to_string());
+                }
+                Ok(_) => {
+                    last_err = Some(format!(
+                        "Trimmed video exceeds limit of {} MB",
+                        state.max_upload_bytes / (1024 * 1024)
+                    ));
+                }
+                Err(e) => {
+                    last_err = Some(format!("Failed to read trimmed video: {}", e));
+                }
+            },
+            Err(e) => {
+                tracing::warn!("Video trim stream copy failed: {}", e);
+                if last_err.is_none() {
+                    last_err = Some(e);
+                } else {
+                    last_err = Some(format!("{} (copy fallback: {})", last_err.unwrap(), e));
+                }
+            }
+        }
+    }
+
+    let _ = tokio::fs::remove_file(&in_path).await;
+    let _ = tokio::fs::remove_file(&out_mp4).await;
+    let _ = tokio::fs::remove_file(&out_copy).await;
+
+    match final_res {
+        Some(ok) => Ok(ok),
+        None => Err(format!(
+            "Failed to trim video: {}",
+            last_err.unwrap_or_else(|| "unknown ffmpeg error".to_string())
+        )),
+    }
 }
 
 async fn try_normalize_audio(
@@ -286,6 +439,7 @@ async fn try_normalize_audio(
     let args: Vec<&str> = if media_kind == "video" {
         if out_ext == "webm" {
             vec![
+                "-nostdin",
                 "-hide_banner",
                 "-loglevel",
                 "error",
@@ -302,6 +456,7 @@ async fn try_normalize_audio(
             ]
         } else {
             vec![
+                "-nostdin",
                 "-hide_banner",
                 "-loglevel",
                 "error",
@@ -323,6 +478,7 @@ async fn try_normalize_audio(
         }
     } else if out_ext == "ogg" {
         vec![
+            "-nostdin",
             "-hide_banner",
             "-loglevel",
             "error",
@@ -337,6 +493,7 @@ async fn try_normalize_audio(
         ]
     } else {
         vec![
+            "-nostdin",
             "-hide_banner",
             "-loglevel",
             "error",
@@ -356,6 +513,7 @@ async fn try_normalize_audio(
     let status = tokio::time::timeout(
         Duration::from_secs(60),
         Command::new("ffmpeg")
+            .stdin(Stdio::null())
             .args(&args)
             .kill_on_drop(true)
             .status(),
@@ -605,11 +763,17 @@ pub async fn upload_meme(
         {
             if let Some(kind) = infer::get(&bytes) {
                 if let Some((ext, "video")) = allowed_media_info(kind.mime_type()) {
-                    if let Some(trimmed) =
-                        try_trim_video(&state, &bytes, ext, start, end, normalize_audio).await
-                    {
-                        bytes = trimmed;
-                        trimmed_applied = true;
+                    match try_trim_video(&state, &bytes, ext, start, end, normalize_audio).await {
+                        Ok((trimmed, _out_ext)) => {
+                            bytes = trimmed;
+                            trimmed_applied = true;
+                        }
+                        Err(msg) => {
+                            return (
+                                StatusCode::UNPROCESSABLE_ENTITY,
+                                Json(json!({ "error": msg })),
+                            );
+                        }
                     }
                 }
             }

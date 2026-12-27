@@ -73,6 +73,15 @@ export function UploadModal({ t, initialFile, onClose, onUploaded }: Props) {
     setError(null);
   }
 
+  const fileMime = (file?.type || '').toLowerCase();
+  const fileNameLower = (file?.name || '').toLowerCase();
+  const isVideo =
+    fileMime.startsWith('video/') ||
+    ((!fileMime || fileMime === 'application/octet-stream') && /\.(mp4|webm)$/i.test(fileNameLower));
+  const isAudio =
+    fileMime.startsWith('audio/') ||
+    ((!fileMime || fileMime === 'application/octet-stream') && /\.(mp3|ogg)$/i.test(fileNameLower));
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
@@ -137,9 +146,6 @@ export function UploadModal({ t, initialFile, onClose, onUploaded }: Props) {
       setLoading(false);
     }
   }
-
-  const isVideo = Boolean(file?.type.startsWith('video/'));
-  const isAudio = Boolean(file?.type.startsWith('audio/'));
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-0 sm:p-4">

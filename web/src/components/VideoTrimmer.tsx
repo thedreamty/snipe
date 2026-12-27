@@ -25,6 +25,11 @@ export function VideoTrimmer({ t, src, onChange }: Props) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef<'start' | 'end' | null>(null);
+  const justDraggedRef = useRef(false);
+  const durationInitRef = useRef(false);
+  const userAdjustedRef = useRef(false);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
   const [duration, setDuration] = useState(0);
   const [start, setStart] = useState(0);
@@ -33,23 +38,49 @@ export function VideoTrimmer({ t, src, onChange }: Props) {
   const [playing, setPlaying] = useState(false);
 
   useEffect(() => {
+    durationInitRef.current = false;
+    userAdjustedRef.current = false;
+    draggingRef.current = null;
+    justDraggedRef.current = false;
     setDuration(0);
     setStart(0);
     setEnd(0);
     setCurrent(0);
     setPlaying(false);
-    onChange(null);
+    onChangeRef.current(null);
   }, [src]);
 
   useEffect(() => {
     if (duration <= 0) return;
     const isTrimmed = start > 0.05 || end < duration - 0.05;
-    onChange(isTrimmed ? { start, end, duration } : null);
+    onChangeRef.current(isTrimmed ? { start, end, duration } : null);
   }, [start, end, duration]);
+
+  function applyDuration(raw: number) {
+    if (!Number.isFinite(raw) || raw <= 0) return;
+    if (!durationInitRef.current) {
+      durationInitRef.current = true;
+      setDuration(raw);
+      setStart(0);
+      setEnd(raw);
+      return;
+    }
+    setDuration((prev) => {
+      if (Math.abs(prev - raw) < 0.01) return prev;
+      if (!userAdjustedRef.current) {
+        setStart(0);
+        setEnd(raw);
+      } else {
+        setEnd((prevEnd) => Math.min(prevEnd, raw));
+        setStart((prevStart) => Math.min(prevStart, Math.max(0, raw - 0.3)));
+      }
+      return raw;
+    });
+  }
 
   function clientXToTime(clientX: number): number {
     const rect = trackRef.current?.getBoundingClientRect();
-    if (!rect || duration <= 0) return 0;
+    if (!rect || rect.width <= 0 || duration <= 0) return 0;
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     return ratio * duration;
   }
@@ -58,12 +89,19 @@ export function VideoTrimmer({ t, src, onChange }: Props) {
     e.preventDefault();
     e.stopPropagation();
     draggingRef.current = kind;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    justDraggedRef.current = true;
+    userAdjustedRef.current = true;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture is unsupported
+    }
   }
 
-  function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
-    const kind = draggingRef.current;
-    if (!kind || duration <= 0) return;
+  function handlePointerMove(kind: 'start' | 'end', e: React.PointerEvent<HTMLDivElement>) {
+    if (draggingRef.current !== kind || duration <= 0) return;
+    e.preventDefault();
+    e.stopPropagation();
     const time = clientXToTime(e.clientX);
     const minClip = Math.min(0.4, duration);
 
@@ -80,14 +118,20 @@ export function VideoTrimmer({ t, src, onChange }: Props) {
     }
   }
 
-  function handlePointerUp(e: React.PointerEvent<HTMLDivElement>) {
-    if (!draggingRef.current) return;
+  function handlePointerEnd(kind: 'start' | 'end', e: React.PointerEvent<HTMLDivElement>) {
+    if (draggingRef.current !== kind) return;
+    e.stopPropagation();
     draggingRef.current = null;
     try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
     } catch {
       // ignore
     }
+    window.setTimeout(() => {
+      justDraggedRef.current = false;
+    }, 0);
   }
 
   function togglePlay() {
@@ -104,6 +148,7 @@ export function VideoTrimmer({ t, src, onChange }: Props) {
   }
 
   function resetTrim() {
+    userAdjustedRef.current = false;
     setStart(0);
     setEnd(duration);
     if (videoRef.current) videoRef.current.currentTime = 0;
@@ -121,15 +166,10 @@ export function VideoTrimmer({ t, src, onChange }: Props) {
           ref={videoRef}
           src={src}
           playsInline
+          preload="metadata"
           className="max-h-52 w-full object-contain bg-black"
-          onLoadedMetadata={(e) => {
-            const d = e.currentTarget.duration;
-            if (Number.isFinite(d) && d > 0) {
-              setDuration(d);
-              setStart(0);
-              setEnd(d);
-            }
-          }}
+          onLoadedMetadata={(e) => applyDuration(e.currentTarget.duration)}
+          onDurationChange={(e) => applyDuration(e.currentTarget.duration)}
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
           onTimeUpdate={(e) => {
@@ -178,56 +218,82 @@ export function VideoTrimmer({ t, src, onChange }: Props) {
             </div>
           </div>
 
-          <div
-            ref={trackRef}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onClick={(e) => {
-              const tPos = clientXToTime(e.clientX);
-              const clamped = Math.max(start, Math.min(end, tPos));
-              if (videoRef.current) videoRef.current.currentTime = clamped;
-              setCurrent(clamped);
-            }}
-            className="relative h-9 bg-[#111111] rounded-md border border-[#262626] select-none cursor-pointer touch-none overflow-hidden"
-          >
-            {/* Dimmed outer regions */}
+          <div className="px-2">
             <div
-              className="absolute inset-y-0 left-0 bg-black/75 pointer-events-none"
-              style={{ width: `${startPct}%` }}
-            />
-            <div
-              className="absolute inset-y-0 right-0 bg-black/75 pointer-events-none"
-              style={{ width: `${100 - endPct}%` }}
-            />
-
-            {/* Active clip highlight */}
-            <div
-              className="absolute inset-y-0 border-y-2 border-white bg-white/15 pointer-events-none"
-              style={{ left: `${startPct}%`, width: `${Math.max(0, endPct - startPct)}%` }}
-            />
-
-            {/* Playhead */}
-            <div
-              className="absolute inset-y-0 w-[2px] bg-white pointer-events-none"
-              style={{ left: `${playheadPct}%` }}
-            />
-
-            {/* Left trim handle */}
-            <div
-              onPointerDown={(e) => handlePointerDown('start', e)}
-              className="absolute inset-y-0 w-3.5 bg-white rounded-l flex items-center justify-center cursor-ew-resize -translate-x-1/2 z-10"
-              style={{ left: `${startPct}%` }}
+              ref={trackRef}
+              onClick={(e) => {
+                if (draggingRef.current || justDraggedRef.current) return;
+                const tPos = clientXToTime(e.clientX);
+                const clamped = Math.max(start, Math.min(end, tPos));
+                if (videoRef.current) videoRef.current.currentTime = clamped;
+                setCurrent(clamped);
+              }}
+              className="relative h-9 select-none cursor-pointer touch-none"
             >
-              <span className="w-[2px] h-4 bg-black rounded-full" />
-            </div>
+              {/* Inner rail with overflow-hidden so handles outside 0%/100% stay visible */}
+              <div className="absolute inset-0 bg-[#111111] rounded-md border border-[#262626] overflow-hidden pointer-events-none">
+                {/* Dimmed outer regions */}
+                <div
+                  className="absolute inset-y-0 left-0 bg-black/75"
+                  style={{ width: `${startPct}%` }}
+                />
+                <div
+                  className="absolute inset-y-0 right-0 bg-black/75"
+                  style={{ width: `${100 - endPct}%` }}
+                />
 
-            {/* Right trim handle */}
-            <div
-              onPointerDown={(e) => handlePointerDown('end', e)}
-              className="absolute inset-y-0 w-3.5 bg-white rounded-r flex items-center justify-center cursor-ew-resize -translate-x-1/2 z-10"
-              style={{ left: `${endPct}%` }}
-            >
-              <span className="w-[2px] h-4 bg-black rounded-full" />
+                {/* Active clip highlight */}
+                <div
+                  className="absolute inset-y-0 border-y-2 border-white bg-white/15"
+                  style={{ left: `${startPct}%`, width: `${Math.max(0, endPct - startPct)}%` }}
+                />
+
+                {/* Playhead */}
+                <div
+                  className="absolute inset-y-0 w-[2px] bg-white"
+                  style={{ left: `${playheadPct}%` }}
+                />
+              </div>
+
+              {/* Left trim handle (wide touch target, crisp inner thumb) */}
+              <div
+                onPointerDown={(e) => handlePointerDown('start', e)}
+                onPointerMove={(e) => handlePointerMove('start', e)}
+                onPointerUp={(e) => handlePointerEnd('start', e)}
+                onPointerCancel={(e) => handlePointerEnd('start', e)}
+                onClick={(e) => e.stopPropagation()}
+                className="absolute inset-y-0 w-7 -translate-x-1/2 flex items-center justify-center cursor-ew-resize z-10 touch-none"
+                style={{ left: `${startPct}%` }}
+                role="slider"
+                aria-label="Trim start"
+                aria-valuemin={0}
+                aria-valuemax={duration}
+                aria-valuenow={start}
+              >
+                <span className="w-3.5 h-full bg-white rounded-l flex items-center justify-center shadow-sm">
+                  <span className="w-[2px] h-4 bg-black rounded-full" />
+                </span>
+              </div>
+
+              {/* Right trim handle (wide touch target, crisp inner thumb) */}
+              <div
+                onPointerDown={(e) => handlePointerDown('end', e)}
+                onPointerMove={(e) => handlePointerMove('end', e)}
+                onPointerUp={(e) => handlePointerEnd('end', e)}
+                onPointerCancel={(e) => handlePointerEnd('end', e)}
+                onClick={(e) => e.stopPropagation()}
+                className="absolute inset-y-0 w-7 -translate-x-1/2 flex items-center justify-center cursor-ew-resize z-10 touch-none"
+                style={{ left: `${endPct}%` }}
+                role="slider"
+                aria-label="Trim end"
+                aria-valuemin={0}
+                aria-valuemax={duration}
+                aria-valuenow={end}
+              >
+                <span className="w-3.5 h-full bg-white rounded-r flex items-center justify-center shadow-sm">
+                  <span className="w-[2px] h-4 bg-black rounded-full" />
+                </span>
+              </div>
             </div>
           </div>
         </div>

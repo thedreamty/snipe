@@ -57,7 +57,7 @@
 
 **Windows** — скачайте релиз на **[GitHub Releases](https://github.com/thedreamty/snipe/releases/latest)**:
 
-- **Установщик (`SNIPE_1.3.0_x64-setup.exe`)** — обычная установка с ярлыком в меню «Пуск» и чистым удалением.
+- **Установщик (`SNIPE_1.3.1_x64-setup.exe`)** — обычная установка с ярлыком в меню «Пуск» и чистым удалением.
 - **Portable (`snipe.exe`)** — один автономный файл без установки (внутри уже встроен локальный сервер). Поддерживает автообновление прямо из **Настройки → Приложение → Обновления**.
 
 **Linux (x86_64)** — установка одной командой без `sudo` (автоматически ставит AppImage, ярлык, иконку и обновляется прямо внутри приложения):
@@ -68,7 +68,7 @@ curl -fsSL https://raw.githubusercontent.com/thedreamty/snipe/main/scripts/insta
 
 Также на странице релизов доступны `.AppImage` и `.deb` (для Debian/Ubuntu). Удаление без потери настроек: добавьте `-s -- --uninstall`.
 
-**Android (arm64)** — скачайте **`SNIPE_1.3.0_android-arm64.apk`** со страницы **[GitHub Releases](https://github.com/thedreamty/snipe/releases/latest)**:
+**Android (arm64)** — скачайте **`SNIPE_1.3.1_android-arm64.apk`** со страницы **[GitHub Releases](https://github.com/thedreamty/snipe/releases/latest)**:
 
 - Мобильный интерфейс, фоновая служба оверлея поверх других приложений (работает даже если SNIPE закрыт), вертикальный редактор позиций, случайная позиция и встроенные обновления APK.
 - При первом открытии зайдите в **Настройки → Оверлей** и выдайте разрешения (показ поверх приложений, уведомления службы и без ограничений батареи).
@@ -155,7 +155,7 @@ No algorithms, no public feeds, no subscriptions. Everything stays on your own m
 
 Grab the latest build from **[GitHub Releases](https://github.com/thedreamty/snipe/releases/latest)**:
 
-- **Installer (`SNIPE_1.3.0_x64-setup.exe`)** — standard Windows installer with Start Menu shortcut and clean uninstall.
+- **Installer (`SNIPE_1.3.1_x64-setup.exe`)** — standard Windows installer with Start Menu shortcut and clean uninstall.
 - **Portable (`snipe.exe`)** — single standalone executable with no installation required and the full SNIPE server embedded inside. Supports one-click in-app self-updates (`Settings → App → Updates`).
 
 > [!NOTE]
@@ -190,7 +190,7 @@ curl -fsSL https://raw.githubusercontent.com/thedreamty/snipe/main/scripts/insta
 
 ### Android App (arm64)
 
-Download **`SNIPE_1.3.0_android-arm64.apk`** from **[GitHub Releases](https://github.com/thedreamty/snipe/releases/latest)**:
+Download **`SNIPE_1.3.1_android-arm64.apk`** from **[GitHub Releases](https://github.com/thedreamty/snipe/releases/latest)**:
 
 - Mobile-first interface with bottom navigation, portrait 7-zone / random position editor, and built-in APK updater.
 - Real background overlay service over games and other apps (survives closing SNIPE or rebooting). Open **Settings → Overlay** once to grant overlay, notification, and unrestricted battery permissions.
@@ -284,7 +284,7 @@ npx @tauri-apps/cli@2 build --bundles nsis
 
 Outputs:
 - Portable (with embedded server): `desktop/src-tauri/target/release/snipe.exe`
-- Installer: `desktop/src-tauri/target/release/bundle/nsis/SNIPE_1.3.0_x64-setup.exe`
+- Installer: `desktop/src-tauri/target/release/bundle/nsis/SNIPE_1.3.1_x64-setup.exe`
 
 ---
 

@@ -336,7 +336,7 @@ export function SettingsModal({
   const [loadingApps, setLoadingApps] = useState(false);
 
   // Updater
-  const [appVersion, setAppVersion] = useState('1.3.0');
+  const [appVersion, setAppVersion] = useState('1.3.1');
   const [repoInput, setRepoInput] = useState(getGithubRepo());
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(initialUpdateInfo);
   const [checkingUpdate, setCheckingUpdate] = useState(false);

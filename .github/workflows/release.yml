@@ -125,7 +125,7 @@ jobs:
         run: |
           mkdir -p release-assets
           find desktop/src-tauri/target/release/bundle/deb -name '*.deb' -exec cp {} release-assets/ \;
-          find desktop/src-tauri/target/release/bundle/appimage -name '*.AppImage' -exec cp {} release-assets/ \;
+          find desktop/src-tauri/target/release/bundle/appimage -maxdepth 1 -name 'SNIPE_*.AppImage' -exec cp {} release-assets/ \;
           tar -czf release-assets/snipe-linux-x86_64.tar.gz -C desktop/src-tauri/target/release snipe
           ls -lh release-assets
 
